@@ -62,11 +62,25 @@ def link(cell):
 # Abbreviation typos in this workbook, mapped to the code the other two workbooks use.
 ABBREV_FIXES = {'MPWX': 'MPWZ', 'AVNNL': 'AVVNL'}
 
-# One spelling of each licensee's legal name across the dashboard: the reliability workbook's
-# (data/discoms2.json, so run extraction_common.py first). This sheet has variants ("Vitran" for
-# "Vitaran", no "Limited") and one wrong name (PGVCL as "Poorva" instead of "Paschim" Gujarat).
-with open('data/discoms2.json', encoding='utf-8') as f:
-    CANONICAL_NAMES = {d['short_name']: d['full_name'] for d in json.load(f)['discoms']}
+# One spelling of each licensee's legal name across the dashboard. This sheet has variants
+# ("Vitran" for "Vitaran", no "Limited") and one wrong name (PGVCL as "Poorva" instead of
+# "Paschim" Gujarat), so the names are taken from the extracted data instead.
+#
+# Read from BOTH current datasets rather than discoms2.json alone: since the December source
+# workbooks replaced Common Indicators.xlsx, discoms2.json covers only the 20 licensees in the
+# quality-of-supply workbook, while the 13 quality-of-service workbooks carry 36. The union
+# covers 37 — more than the old single source did. Service names win on the few codes present
+# in both, being the more recent transcription. A code missing from both still falls back to
+# this sheet's own spelling at the point of use.
+def _names(path):
+    try:
+        with open(path, encoding='utf-8') as f:
+            return {d['short_name']: d['full_name'] for d in json.load(f)['discoms'] if d.get('full_name')}
+    except (FileNotFoundError, KeyError, json.JSONDecodeError):
+        return {}
+
+
+CANONICAL_NAMES = {**_names('data/discoms2.json'), **_names('ui/public/data/state_specific.json')}
 
 
 def label(cell):

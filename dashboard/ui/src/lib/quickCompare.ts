@@ -21,34 +21,51 @@ export interface QcIndicator {
   keep: (r: MasterRow) => boolean;
 }
 
-const RJ = ['AVVNL', 'JVVNL', 'JdVVNL'];
+// Rebuilt Dec 2026 for the December source workbooks, which replaced DISCOM_SoP_master.xlsx.
+// The previous shortlist named six families from the October sheet; four of them (transformer
+// failure, line breakdown, DT fuse, reconnection) have no rows in the new sources at all, and
+// Rajasthan — which carried SAIDI/SAIFI there — reports neither in the new quality-of-supply
+// workbook. Each entry below lists only DISCOMs that actually state a figure for that family in
+// two or more financial years, so no tab can open empty.
+//
+// Supply (SAIDI / SAIFI / MAIFI) comes from the quality-of-supply workbook; the other four are
+// the quality-of-service sheets' own indicator groups.
+const GJ = ['DGVCL', 'MGVCL', 'PGVCL', 'UGVCL'];
 const OD = ['TPCODL', 'TPNODL', 'TPSODL', 'TPWODL'];
+const RJ = ['AVVNL', 'JVVNL', 'JdVVNL'];
+const MP = ['MPMKVVCL', 'MPPKVVCL', 'MPPaKVVCL'];
+const TG = ['TGNPDCL', 'TGSPDCL'];
+const AP = ['APCPDCL', 'APEPDCL', 'APSPDCL'];
 
-// Highest confidence only (user, 29 Oct 2026): a figure is kept only where the DISCOM's own return
-// states it for that period. Left out: annual SAIDI/SAIFI the sheet summed from monthly or
-// quarterly values or combined across feeder categories (Gujarat, MSEDCL, TGSPDCL); shares the
-// sheet computed from complaint counts (TGSPDCL); series whose definition changes between years
-// (UGVCL); MSEDCL's time-limit shares; JVVNL/JdVVNL transformer figures, which include power
-// transformers; TPSODL's "Individual standard" rows (repeat its "Overall" ones); TGNPDCL's
-// cities/rural rows where its "Overall" row carries the benchmark.
-const overall = (r: MasterRow) => !/Individual standard/i.test(r.indicator) && (r.discom_code !== 'TGNPDCL' || /Overall/i.test(r.indicator));
+// Still highest-confidence only (user, 29 Oct 2026): a figure is kept only where the DISCOM's
+// own return states it for that period. Nothing summed, averaged or annualised reaches here —
+// `standardised_num` is only set where the source cell is itself a number.
 const notAgri = (r: MasterRow) => !/agricultur/i.test(r.indicator);
+const overall = (r: MasterRow) => !/Individual standard/i.test(r.indicator);
 
 export const QC_INDICATORS: QcIndicator[] = [
-  { family: 'SAIDI', label: 'SAIDI', discoms: [...RJ, ...OD], keep: notAgri },
-  { family: 'SAIFI', label: 'SAIFI', discoms: [...RJ, ...OD], keep: notAgri },
-  { family: 'Distribution transformer failure - replacement & restoration', label: 'Transformer Failure', discoms: ['AVVNL', ...OD, 'TGNPDCL'], keep: overall },
-  { family: 'Overhead line/cable breakdown restoration', label: 'Line Breakdown', discoms: [...RJ, ...OD, 'TGNPDCL'], keep: overall },
-  { family: 'Restoration after LT-side DT fuse / consumer-end fault', label: 'Transformer Fuse', discoms: [...OD, 'TGNPDCL'], keep: overall },
-  { family: 'Reconnection after payment of dues', label: 'Reconnection', discoms: [...RJ, 'TGNPDCL'], keep: () => true },
+  { family: 'SAIDI', label: 'SAIDI', discoms: [...GJ, ...OD, 'TGNPDCL'], keep: notAgri },
+  { family: 'SAIFI', label: 'SAIFI', discoms: [...GJ, ...OD, 'TGNPDCL'], keep: notAgri },
+  { family: 'MAIFI', label: 'MAIFI', discoms: [...GJ, ...OD, 'TGNPDCL'], keep: notAgri },
+  { family: 'Release of new connection', label: 'New Connection', discoms: [...RJ, ...GJ, ...MP, ...AP, ...TG, 'MSEDCL'], keep: overall },
+  { family: 'Metering', label: 'Metering', discoms: [...RJ, ...GJ, ...MP, ...TG, 'MSEDCL', 'TPCODL', 'APCPDCL'], keep: overall },
+  { family: 'Billing complaints', label: 'Billing Complaints', discoms: [...RJ, ...GJ, ...MP, 'TGNPDCL', 'MSEDCL', 'APCPDCL'], keep: overall },
+  { family: 'Change of name', label: 'Change of Name', discoms: [...RJ, ...GJ, ...MP, ...TG, 'MSEDCL', 'TPCODL', 'APCPDCL'], keep: overall },
 ];
 
 export const QC_YEARS = ['2021-22', '2022-23', '2023-24', '2024-25', '2025-26'];
 
-/** the unit the row's figures are in: its year figure's, else what its quarter list says */
+/** the unit the row's figures are in: its year figure's, else the sheet's own `unit` column,
+ * else what its quarter list says.
+ *
+ * The `unit` fallback matters for the quality-of-supply rows: their figure cell is a plain
+ * number, so plotFigure reports no parsed unit (by design — "the sheet's own `unit` applies"),
+ * and without this they were dropped before reaching a chart even though the sheet states the
+ * unit outright. */
 function basisOf(r: MasterRow): string | null {
   const u = plotFigure(r)?.unit;
   if (u) return u;
+  if (r.unit) return r.unit;
   const t = r.reported_data ?? '';
   return /\d\s*%/.test(t) ? '%' : /minutes per consumer/i.test(t) ? 'minutes per consumer' : /interruptions per consumer/i.test(t) ? 'interruptions per consumer' : null;
 }
@@ -57,7 +74,9 @@ function periodOf(r: MasterRow): Period | null {
   const u = basisOf(r);
   if (!u) return null;
   if (quarterFigures(r) && (quarterVerdicts(r) != null || standardLimit(r, u)?.period === 'quarter')) return 'quarterly';
-  return plotFigure(r)?.unit ? 'annual' : null;
+  // a figure plus a known basis is an annual record; previously this also required plotFigure to
+  // have parsed a unit itself, which excluded every plain-number cell.
+  return plotFigure(r) ? 'annual' : null;
 }
 
 /** the feeder / consumer category a row is reported for, from its own indicator name */
