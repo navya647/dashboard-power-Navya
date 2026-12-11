@@ -1,8 +1,9 @@
 import { readFileSync } from 'fs';
 import path from 'path';
 import { stateIsTracked } from './computations';
+import { unpackRows, type PackedDataset } from './packed';
 import { slugify } from './slug';
-import type { MasterData } from './types';
+import type { ServiceData, ServiceRow, SupplyData, SupplyRow } from './types';
 
 /** Build-time (server-only) helpers shared by the /state/[name] overview and /state/[name]/data
  * routes, both need every state slug known up front for the static export. */
@@ -27,8 +28,25 @@ export function stateNameForSlug(slug: string): string | undefined {
   return loadAllStateNames().find((s) => slugify(s) === slug);
 }
 
-/** True when the master sheet has no row for a state, the same check the pages use to show the
+/** Both datasets, read from disk at build time and unpacked, cached for the whole export run
+ * (these two files are 2.4 MB together and every static state route asks for them). */
+let cached: { service: ServiceData; supply: SupplyData } | null = null;
+
+function datasets(): { service: ServiceData; supply: SupplyData } {
+  if (!cached) {
+    const sv = readJson<Omit<ServiceData, 'rows'> & PackedDataset>('service.json');
+    const sp = readJson<Omit<SupplyData, 'rows'> & PackedDataset>('supply.json');
+    cached = {
+      service: { ...sv, rows: unpackRows<ServiceRow>(sv) } as unknown as ServiceData,
+      supply: { ...sp, rows: unpackRows<SupplyRow>(sp) } as unknown as SupplyData,
+    };
+  }
+  return cached;
+}
+
+/** True when neither aspect has a row for a state, the same check the page uses to show the
  * "data being compiled" view. */
 export function stateIsEmpty(name: string): boolean {
-  return !stateIsTracked(readJson<MasterData>('sop_master.json'), name);
+  const { service, supply } = datasets();
+  return !stateIsTracked(service, supply, name);
 }

@@ -8,109 +8,174 @@ Ignore `dashboard/PROJECT_EXPLANATION.md` and `dashboard/_archive_old_ui/` — t
 describe a deleted single-file HTML prototype (`extraction3.py` → `dash.json`), not
 this app.
 
-## Pipeline: Excel → JSON → React
+## Pipeline: two workbooks → two datasets → two representations
 
-**Since 27 Oct 2026 the site's performance data comes from one workbook,
-`DISCOM_SoP_master.xlsx`** (repo root; one sheet, one row per DISCOM × FY × indicator,
-27 columns, 13 states incl. Assam and Telangana). It replaces `discoms2.json` and
-`state_specific.json` in the UI. `accessibility.json` is unchanged and still feeds the
-Accessibility page.
+**Since 11 Dec 2026 the site carries its two source workbooks as two separate datasets,
+with two different shapes and two different kinds of page** (user, 11 Dec 2026: "the tidy
+data and navya's data are expressing two different aspects so the data has to be
+represented in two different ways"). The October build, which merged both into one
+`sop_master.json` keyed like the old sheet, is superseded. Do not merge them again.
 
-- `cd dashboard && python extraction_master.py` → `ui/public/data/sop_master.json`
-  (`MasterData` in `lib/types.ts`). Every cell is written **as Excel displays it** (number
-  formats applied: 0.9981 formatted `0.00%` → `"99.81%"`). Text is untouched (the literal
-  `"None"`/`"N/A"` strings are kept), blank → `null`. The only added field is
-  `standardised_num`: `standardised_data` as a number, present only when that cell is
-  itself a number or a bare number/percentage. It's for plotting only; numbers are never
-  pulled out of sentences.
-- `python verify_master.py` independently re-reads the workbook and diffs all 27 columns
-  of every row. It must exit 0 after every extraction.
-- **Show the sheet exactly as written: no imputation, no reinterpretation, no
-  reconciling** (user, 27 Oct 2026). Standards can differ between DISCOMs of one state and
-  year, and the sheet's per-DISCOM standard is shown as is. One indicator family can sit
-  under two categories, and each row keeps its own `category`. 138 DISCOM × FY × indicator
-  keys have two rows (a regulation change mid-year). Both rows are shown.
-- UI: `lib/master.ts` (lookups only) and `lib/computations.ts` (map gating: a state is
-  `'tracked'` when a row has `standardised_num` or a Yes/No `standard_met`, `'no-data'`
-  when it has rows but none of those, `'idle'` with no rows). The State page (`StateDetail.tsx`)
-  shows one `MasterIndicator.tsx` per selected indicator, **with no tables anywhere** (user,
-  27 Oct 2026). The trend chart (where `lib/plotFigures.ts` finds figures) sits directly on the
-  DISCOM tracks. Each DISCOM is a line with one stop per FY (two stops where a year is split),
-  filled by `standard_met`, with its figure underneath. The chart's y-axis is fixed at the
-  tracks' name-column width so years line up. Beside them, the evidence trail shows the
-  selected row as a chain (Regulation → Standard → Reported data → Standardised data → Standard
-  met), with every column of the row on one step, verbatim. Clicking a stop or a chart point
-  selects the row.
-- **Quarterly-assessed standards show quarters only, never a yearly verdict** (user, 27 Oct
-  2026). A row is quarterly when any of `standard_met_q1–q4` is filled (`quarterVerdicts()` in
-  `lib/master.ts`). For those rows, the track stop is four quarter marks (green / red / grey =
-  not reported), the chart point is hollow with Q1–Q4 in its tooltip, and the verdict step
-  lists Q1–Q4. The row's `standard_met` and the "(FY: …)" in `standard_met_detail` aren't shown. The dropdown groups by the sheet's
-  `category`. Glossary reads the master rows.
-- **Numbers may be read out of sentences for charts** (user, 28 Oct 2026: "you need to pull numbers out of the
-  sentences - otherwise what's the point of the dashboard"). `lib/headlineFigure.ts` returns the one written headline
-  figure + unit of a row (from `standardised_data`, else `reported_data`), or null when the unit/basis is unclear or the
-  year isn't annualised. Never converts or sums; the sentence stays on hover. Used everywhere since 28 Oct 2026:
-  `plotFigure` (State page trend + track figures, default indicator) falls back to it for every state (the old
-  Rajasthan-only `PARSE_STATES` trial is gone), and `rowHasReportedFigure` (map 'tracked' status) counts it. The State
-  page chart plots one unit only, the one most of the indicator's figures use; y-axis starts at 0.
-- Quick comparison (`/glance`): the ORIGINAL design is kept (`GlanceView.tsx` + `styles/glance.css`, restored from git
-  28 Oct 2026 at the user's request: one CSS grid, state blocks, benchmark line per block, verdict colours, DISCOM card).
-  Only the data layer changed: `lib/glance.ts` builds the groups from the master sheet for `GLANCE_FAMILIES` (SAIDI,
-  SAIFI, DT failure, line breakdown, DT fuse, reconnection) via `plotFigure` / `plotBenchmark`; a state block splits
-  where its rows' benchmarks differ (state name written once); several rows of one DISCOM get one bar each. **Superseded 29 Oct 2026:** the page was rebuilt from scratch at the
-  user's request (only the title + lede kept): `GlanceView.tsx` + `lib/quickCompare.ts` + `styles/glance.css` (`qc-*`).
-  Data = highest-confidence records only (user, 29 Oct 2026): a figure is kept only where the DISCOM's own return states
-  it for that period, nothing the sheet summed, combined or computed from counts (`QC_INDICATORS`: Rajasthan quarterly,
-  Odisha + TGNPDCL annual; exclusions listed there; change only with sign-off). No explanatory/internal wording on the page. Filters: indicator tabs, Annual/Quarterly, FY22–26, Q1–Q4. One chart per
-  measurement basis, one row per DISCOM × category in a fixed order; a line with no figure for the chosen year/quarter is not drawn
-  and the year picker only offers years with figures (user, 29 Oct 2026); record panel with
-  the sheet's indicator name / reported text / standard verbatim and a five-year strip. `lib/glance.ts` stays only for
-  `isQuarterly`/`unitOf` (used by `MasterIndicator.tsx`). The `GlanceView.tsx` notes under Shared UI patterns are historical.
-  **Never annualise** (user, 28 Oct 2026): figures are compared in the period their standard is set for. Rows the sheet
-  assesses by quarter, or held to a per-quarter limit, go in a separate "… per quarter" chart with a Q1–Q4 picker:
-  the quarter's figure from `reported_data` (`quarterFigures`), that quarter's verdict, the per-quarter limit
-  (`standardLimit`). `plotBenchmark` (also the State page) draws only per-year limits or % shares. **No benchmark on
-  the chart → verdict shown as N/A, never "Not met"** (user, 28 Oct 2026).
-  State page (`MasterTrend` in `MasterIndicator.tsx`): the chart is always annual (user, 28 Oct 2026: "the graph
-  should be annual and below that the quarterly data should be there as it is now"): each row's FY figure only, no
-  Q1–Q4 slots; a quarter-assessed row's point stays hollow (no yearly verdict) while its track stop keeps the four
-  quarter marks; points are filled only where a benchmark is drawn. The header
-  also shows the family's signed-off plain definition (the Glossary tiles, `lib/familyDefinitions.ts`).
-- Compare (`/compare?states=`, `CompareView.tsx`) is back since 28 Oct 2026 at the user's request, read from the
-  master sheet: the map's View/Compare switch picks states; the page has one DISCOM picker per state and an indicator
-  picker over the `indicator_family` values every selected state has (states word indicators differently); each pick is
-  one `MasterIndicator` over all selected states' rows, DISCOMs coloured from one `CATEGORICAL` run.
-  Compare is annual only (user, 28 Oct 2026: "lose granularity and use annual data where defensibly possible"): rows
-  with a year figure (`plotFigure`) only, `annualOnly` (no Q1–Q4 slots) and `hideTimes` (no merged time-limit list) on
-  `MasterIndicator`; a DISCOM-year with several rows keeps only the one worded "Overall …" / "All feeder …" /
-  "… combined" when exactly one is, else all of them (`annualView` in `CompareView.tsx`).
-  Compare defaults + order (user, 29 Oct 2026): `familyFit()` in `CompareView.tsx` (internal, never shown) ranks the
-  common families: figures shared across the selected states in 2+ FYs with a drawn benchmark in every state > shared
-  in 2+ FYs > the rest, then shared years, consumer-facing, DISCOM count. It picks the default family, orders
-  `IndicatorSelect` (`rank`), ticks by default only DISCOMs whose figures share the family's main unit, and opens the
-  evidence on the latest shared year (`initialYear` on `MasterIndicator`). Kept out of defaults only (still selectable):
-  per-kW / connected-load figures, TGNPDCL SAIDI FY26 (year total disagrees with its quarters), MSEDCL % shares.
-- State page default + dropdown order (user, 29 Oct 2026): `indicatorStrength()` in `lib/master.ts` (internal only, never
-  displayed; sheet Met/Not met ignored) ranks indicators: figures in 2+ FYs with a drawn benchmark in 2+ FYs > figures in
-  2+ FYs > the rest, then years, consumer-facing (SAIDI/SAIFI/billing/meters/DT failure), "Overall". It picks
-  `defaultIndicator`, the default DISCOM where `priorityIndicators.ts` lists none, and orders indicators within each
-  category of `IndicatorSelect` (`rank` prop; Compare stays alphabetical). The user's `PRIORITY` list still wins.
-- 29 Oct 2026 (user): `headlineFigure` also reads FY figures written without a basis ("FY SAIFI: 91.44 Nos.") using the
-  row's own `unit` column when it names the same measure; "Not annualised" rows stay off the chart. The benchmark is drawn
-  by the `miBenchLabels` plugin as full-column dotted segments through every year the standard sets one (figure or not),
-  and a % benchmark's label carries its time limit (`timeLimitText` / `borrowedTimes` in `lib/master.ts`: the row's own,
-  else the same DISCOM-year's Guaranteed-standard or per-area sibling rows, verbatim). The evidence card (`Evidence` in
-  `MasterIndicator.tsx`, `.ev-*`) lists those sibling time standards under "What the regulation requires".
-- The Methodology page is kept exactly as it was (user, 27 Oct 2026). It loads
+| Aspect | Workbook | Script → output | Shape | Representation |
+|---|---|---|---|---|
+| **Service** — "did the licensee do it inside the time the rule gives?" | `data/All states - tidy data.xlsx` (13 state sheets, 30 columns, 3,416 rows) | `extraction_service.py` → `ui/public/data/service.json` | tidy: one row per state × DISCOM × FY × period × indicator × sub_type | **measurement** — trend charts, a dotted standard line, verdicts (`ServiceLens.tsx`) |
+| **Supply** — "is there a rule at all, and did anyone report against it?" | `data/Data_04.12.26_Quality of Supply_Navya.xlsm` (`Master Sheet`, 23 columns, 500 rows) | `extraction_supply.py` → `ui/public/data/supply.json` | a complete 20 DISCOM × 5 FY × 5 indicator grid, no gaps | **accountability chain** — a stage matrix and the written record, never a chart (`SupplyLens.tsx`) |
+
+Accessibility is unchanged: `ACCESSIBILITY.xlsx` + `hyperlinks.xlsx` →
+`extraction_accessibility.py` → `accessibility.json` → `AccessibilityView.tsx`.
+
+### Why the two are represented differently
+
+The service workbook has already standardised 1,788 of its rows to one comparable unit
+("% of cases within time limit") against a numeric standard of 90/95/98/99/99.5/100. That
+is plottable, so it is plotted.
+
+The supply workbook is mostly a record of where the chain breaks: of its 500 cells,
+**101** have no such indicator in the state's regulation, **184** have one but nothing
+reported, **160** have reported data but no numerical benchmark to read it against, and
+**55** — in Rajasthan and Gujarat only — can be compared. The 211 figures that exist are
+written in whatever the source used ("9304 minutes"; "Q1: 2.71 … (hours/consumer assumed;
+unit not printed)"; "LV – 2,300 samples, NIL deviations"). **Never put these on one axis**
+and never chart them: doing so manufactures a comparability the workbook spends its text
+denying. The chain, and the record behind each cell, is the finding.
+
+### Rules carried over, still binding
+
+- **Show the sheets exactly as written: no imputation, no reinterpretation, no
+  reconciling.** Both extractors copy every source column verbatim, blank → null, and add
+  only mechanical fields that are each traceable to one named column.
+- **Never annualise, sum, average or convert.** Quarterly and monthly service rows are
+  published beside the FY rows and shown apart from them ("Within the year, as reported");
+  a quarter is never added into a year. The supply sheet's own "Annualised" column is N/A
+  on all 500 rows and is left that way.
+- **No benchmark → verdict is N/A, never "Not met."** A service series with figures but no
+  numeric standard (all of Gujarat, Maharashtra, Odisha, Telangana) draws hollow points and
+  no verdict.
+- **Never invent a scoring formula or composite metric.** Every number on the two aspect
+  pages is a count of the sheets' own answers. The supply `stage` is a categorisation of
+  three Y/N columns, not a score, and each cell cites the column that decided it
+  (`stage_column`).
+- Figures in a different unit are held back from a shared chart and named, never converted
+  (e.g. Andhra Pradesh reports "consumers eligible for automatic compensation (number)",
+  not a share, so it is listed under the Quick comparison chart rather than drawn on it).
+- **A standard only ever judges its own period** (user, 11 Dec 2026, and the standing "never
+  annualise" rule). `standard` on a `ServiceSeries` comes from its FY rows alone, and
+  `standardIn(series, kind)` gives the quarterly or monthly one. 15 Rajasthan series are held
+  to a per-quarter level (90% / 95% each quarter) with no yearly level at all: their annual
+  chart draws no standard line and no verdict, while the quarterly strip below carries both.
+  Never borrow a standard across periods to fill a gap.
+
+### This is a public-facing dashboard (user, 11 Dec 2026)
+
+Three rules, and they bind every page:
+
+1. **Everything shown is the source's own content.** Indicator names, definitions, standards,
+   figures and verdicts appear as the sheets write them. Do not paraphrase, summarise or
+   "improve" a source sentence — show it whole or not at all.
+2. **Invent no statistics.** The service view carries no derived counts at all; counting rows
+   of a spreadsheet is not a finding about a licensee. The supply chain tallies stay because
+   they *are* the content — each is a straight count of one of the sheet's own Y/N columns.
+3. **No internal working material.** Clause-and-page references, source file names, Drive
+   paths, in-document locations, standardisation and annualisation notes, review notes,
+   "workbook", "the sheet", row numbers and compiler commentary are all internal.
+
+What that leaves on each page was decided by auditing every column for working references,
+not by guessing. **Service** shows eight of the sheet's 30 columns, the ones with zero
+working references: the figure and its unit, the reported value, the standard as written, the
+standardised standard, the definition and the regulation in force. Excluded as internal:
+`regulation_clause_page` (100% of rows carry references), `reported_data_location` (100%),
+`reported_data_source_file` (98%), `review_note` (97%), `if_comparison_not_possible_why`
+(90%), `regulation_applicability_note` (67%), `documentation_of_standardisation` (44%),
+`documentation_of_annualisation` (12%), and `reported_data_source_link` (1,807 of 1,828 are
+the project's own Drive folder). **Supply** shows every column except `Additional
+Observations`, which is the one field there that carries document locations (192 of 399 rows
+name a PDF page, worksheet row or file; 62 paste raw URLs mid-sentence) — every other supply
+column audits clean. `Annualised` / `Documentation of Annualisation` are blank on all 500
+rows and are not rendered.
+
+Re-run that audit after any data refresh: a Playwright pass over every page, opening the
+detail panels, matching `/Review list|project team|Drive:|PDF p\.|\.pdf|\.xlsx?|workbook|the
+sheet|drive\.google\.com|row \d+|worksheet|compilers/i` against the rendered text. It must
+come back with no hits. If a newly-clean column is wanted on the page, check it the same way
+first.
+- One deliberate non-blank: the single supply reported-data cell holding `-` is a dash the
+  published OERC report itself prints (its why-not-comparable cell says so), so it counts
+  as reported, not as nothing. Only empty cells and the sheet's own `N/A` are blanks.
+
+### Running the pipeline
+
+```
+cd dashboard
+python extraction_service.py && python verify_service.py   # must exit 0
+python extraction_supply.py  && python verify_supply.py    # must exit 0
+```
+
+Each `verify_*.py` is written against the workbook, not against its extractor: it locates
+columns by its own header list, re-reads every cell in a second pass, unpacks the JSON and
+diffs all 30 (service) / 23 (supply) source columns plus every added field of every row,
+and checks the supply grid is complete. Run after every extraction — row counts alone are
+not enough (two real bugs on record were only caught by a field-by-field diff).
+
+**On-disk format.** Both files are packed by `pack_rows.py`: `columns` names the fields,
+`values` is a de-duplicated table of every distinct cell, and each row is a list of indexes
+into it. The long regulation texts repeat up to 66× per state, so this takes service.json
+from 15.3 MB to 2.0 MB. `lib/packed.ts`'s `unpackRows` rebuilds the same objects in
+`DataContext` (and in `lib/stateParams.ts` at build time). It is a transport format only —
+lossless and type-preserving.
+
+### The UI
+
+- `lib/DataContext.tsx` loads both files, unpacks them, and exposes `service` and `supply`
+  separately. Nothing merges them and no page reads "whichever has the state".
+- `lib/service.ts` (series building, annual/period lines, tallies) and `lib/supply.ts`
+  (grid, stage/verdict/mandate tallies, met-cell splitting, URL extraction) are the two
+  lookup layers. `lib/types.ts` has `ServiceRow`/`ServiceData` and `SupplyRow`/`SupplyData`.
+- **State page** (`StateDetail.tsx`): masthead, then an aspect switch, then one lens. A
+  state is offered only the aspects it is in (service covers 13 states, supply 7); in
+  neither, it gets `CompilingState`. Both lenses are keyed on the state name, since each
+  holds its own picks in `useState` and a client-side move between states reuses them.
+- **Compare** (`CompareView.tsx`): the two aspects compare differently. Service compares at
+  the sheet's own indicator-group level, drawing every state's series as its own labelled
+  line (states word indicators differently, so nothing is merged or averaged across them);
+  Supply compares the chain, state by state and indicator by indicator.
+- **Quick comparison** (`/glance`, `GlanceView.tsx`): the same two aspects nationally. The
+  service tab is one group × one year, every DISCOM's share, grouped by state, each against
+  its own standard. The supply tab is the national chain. **The pre-December `/glance`
+  compared SAIDI/SAIFI/DT-failure figures across DISCOMs; those indicators are now the
+  supply aspect, which records that most of them cannot be compared, so that page is gone
+  and `lib/quickCompare.ts`'s shortlist with it.** New classes are `qcn-*`, because the
+  retired `glance.css` still owns `qc-*`.
+- **Glossary** reads both datasets and keeps them in separate tabs, because a service
+  indicator (an obligation with a time limit) and a supply indicator (a computed index) are
+  not the same kind of thing.
+- **Map** (`lib/computations.ts`): `stateAspects` answers per aspect; `stateIsTracked`,
+  `stateHasReportedData`, `stateReportedYears` and `stateMapStatus` all read both. Status
+  stays three-way: `idle` (in neither), `no-data` (in one or both, nothing reported),
+  `tracked`. `HeroMap`/`HeroSection`/`StateSearch` take `service` and `supply` props.
+- Styles for both lenses live in one file, `styles/aspects.css` (`asp-*`), so the two views
+  read as two halves of one system and differ only where the data differs.
+- The Methodology page is still kept exactly as it was (user, 27 Oct 2026). It loads
   `discoms2.json` and `state_specific.json` itself (`useEarlierData` in
   `MethodologyView.tsx`), so those two files must stay in `ui/public/data/`.
 
-The sections below describe the **previous** three-dataset setup. The extraction
-scripts and JSON files still exist (other extractors read `data/discoms2.json` for DISCOM
-names), but the UI no longer loads `discoms2.json` or `state_specific.json`. Rules that
-reference them (composite score, `withStandardOrFigures`, `IndicatorModule`, Glance) are
-historical unless they're revived.
+### Superseded, left on disk, not loaded
+
+`extraction_master.py` / `verify_master.py` and `sop_master.json`, plus the now-unreachable
+`MasterIndicator.tsx`, `lib/master.ts`, `lib/plotFigures.ts`, `lib/headlineFigure.ts`,
+`lib/glance.ts`, `lib/quickCompare.ts` and `lib/priorityIndicators.ts`. They describe the
+one-sheet build; nothing imports them, and `MasterIndicator.tsx` has its `useData()` calls
+stubbed out so the project still type-checks. Deleting them, and moving `sop_master.json`
+(6.7 MB, still shipped in the static export for nothing) out of `ui/public/data/`, is
+pending the user's say-so. The sections further down that reference `MasterRow`,
+`indicator_family`, `plotFigure`, `MasterIndicator`, Glance's `qc-*` design and the
+composite score are **historical**.
+
+---
+
+The sections below describe the **earlier** setups (the one-sheet October build, and the
+three-dataset build before it) and are kept for reference only. The extraction scripts and
+JSON files still exist (other extractors read `data/discoms2.json` for DISCOM names), but
+the UI loads only `service.json`, `supply.json` and `accessibility.json`.
 
 Each dataset is `data/<workbook>.xlsx` → `extraction_*.py` (repo root, run manually,
 `cd dashboard && python3 extraction_*.py`) → `dashboard/ui/public/data/*.json` →
@@ -277,8 +342,12 @@ to have zero reported figures in any of them.
 ## Commands
 
 - Type-check: `cd dashboard/ui && npx tsc --noEmit`
-- Re-run one extraction: `cd dashboard && python3 extraction_<name>.py` (needs
-  `openpyxl`; `pip3 install --break-system-packages openpyxl` if missing). Run
-  `extraction_common.py` first — the other two take each DISCOM's canonical full name from its
-  `data/discoms2.json` — then copy `data/discoms2.json` to `ui/public/data/` (no sync step).
-- Dev server: `cd dashboard/ui && npm run dev` (only when explicitly asked)
+- Full build (catches what tsc does not): `cd dashboard/ui && npx next build`
+- Rebuild the data (needs `openpyxl`): `cd dashboard` then
+  `python extraction_service.py && python verify_service.py` and
+  `python extraction_supply.py && python verify_supply.py`. Each verify must exit 0.
+  The two are independent — neither reads the other's output, and order does not matter.
+- Accessibility only: `cd dashboard && python extraction_accessibility.py` (it takes each
+  DISCOM's canonical full name from `data/discoms2.json`, which stays on disk for that).
+- Dev server: `cd dashboard/ui && npm run dev` (only when explicitly asked; `-- -p 3001`
+  if 3000 is taken)

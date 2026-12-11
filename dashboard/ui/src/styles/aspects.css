@@ -1,0 +1,1013 @@
+/* The two aspects of a state page: ServiceLens (measurement) and SupplyLens (accountability).
+   Prefix: .asp-*. Deliberately one stylesheet for both, because the two views are meant to read
+   as two halves of one system — same card, same type scale, same spacing — and differ only
+   where the data differs: service gets a chart, supply gets a grid of stages.
+
+   Stage and verdict colours come from the reserved status tokens (--good/--warning/--critical)
+   and are never used as chrome here, matching tokens.css's rule. */
+
+.asp-switch {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin: 18px 0 6px;
+}
+
+.asp-switch-btn {
+  display: block;
+  text-align: left;
+  padding: 13px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--ink);
+  cursor: pointer;
+  transition: border-color 0.18s var(--ease), background 0.18s var(--ease), box-shadow 0.18s var(--ease);
+}
+.asp-switch-btn b {
+  display: block;
+  font-family: var(--font-display);
+  font-size: 1.02rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+.asp-switch-btn span {
+  display: block;
+  margin-top: 3px;
+  font-size: 0.76rem;
+  color: var(--muted);
+  line-height: 1.45;
+}
+.asp-switch-btn:hover:not(:disabled) {
+  background: var(--mv-hover);
+}
+.asp-switch-btn.is-on {
+  border-color: var(--accent);
+  box-shadow: inset 3px 0 0 var(--accent);
+  background: var(--panel);
+}
+.asp-switch-btn:disabled {
+  opacity: var(--disabled-opacity);
+  cursor: not-allowed;
+}
+
+/* ── the heading each aspect opens with ─────────────────────────────────────────────────── */
+
+.asp {
+  margin-top: 14px;
+}
+
+.asp-head {
+  padding: 20px 22px 18px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+.asp-head h2 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.5rem;
+  font-weight: 600;
+}
+.asp-lede {
+  margin: 8px 0 0;
+  max-width: 76ch;
+  font-size: 0.86rem;
+  line-height: 1.6;
+  color: var(--muted);
+}
+.asp-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 28px;
+  margin: 16px 0 0;
+  padding: 14px 0 0;
+  border-top: 1px solid var(--line);
+  list-style: none;
+}
+.asp-stats li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.asp-stats b {
+  font-family: var(--font-display);
+  font-size: 1.35rem;
+  font-weight: 600;
+  line-height: 1;
+}
+.asp-stats b span {
+  font-size: 0.82rem;
+  font-weight: 400;
+  color: var(--muted);
+}
+.asp-stats li > span {
+  font-size: 0.72rem;
+  color: var(--muted);
+  max-width: 22ch;
+  line-height: 1.4;
+}
+
+/* ── service: group tabs, picker, chart ─────────────────────────────────────────────────── */
+
+.asp-groups {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 16px 0 0;
+}
+.asp-groups button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 13px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: var(--control-track, transparent);
+  color: var(--control-text, var(--ink));
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+.asp-groups button span {
+  font-size: 0.68rem;
+  color: var(--muted);
+}
+.asp-groups button.is-on {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+.asp-groups button.is-on span {
+  color: rgba(255, 255, 255, 0.78);
+}
+
+.asp-pick {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 12px 0 0;
+}
+.asp-pick label {
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.asp-pick select {
+  flex: 1;
+  min-width: 0;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--input-bg, var(--panel));
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 0.82rem;
+}
+
+.asp-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(300px, 360px);
+  gap: 14px;
+  margin-top: 14px;
+  align-items: start;
+}
+@media (max-width: 1100px) {
+  .asp-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.asp-chartcard,
+.asp-record {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  padding: 18px 20px;
+}
+.asp-chartcard-head h3 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.1rem;
+  font-weight: 600;
+  line-height: 1.3;
+}
+.asp-subtype {
+  margin: 3px 0 0;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+.asp-axis {
+  margin: 7px 0 0;
+  font-size: 0.72rem;
+  color: var(--muted);
+  letter-spacing: 0.01em;
+}
+.asp-chart {
+  height: 300px;
+  margin-top: 12px;
+}
+.asp-nochart {
+  margin: 16px 0;
+  padding: 18px;
+  border: 1px dashed var(--line);
+  border-radius: var(--radius-sm);
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
+.asp-legend {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.asp-legend-keys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.asp-legend-keys button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 9px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--ink);
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.asp-legend-keys button.is-off {
+  opacity: var(--off-floor);
+  text-decoration: line-through;
+}
+.asp-legend-keys i {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+.asp-legend-note {
+  margin: 0;
+  font-size: 0.7rem;
+  color: var(--muted);
+}
+.asp-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  vertical-align: -1px;
+}
+.asp-dot--met {
+  background: var(--good);
+}
+.asp-dot--miss {
+  background: var(--critical);
+}
+
+/* quarters and months, under the annual chart and visibly apart from it */
+.asp-finer {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.asp-finer-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.asp-finer-head h4 em {
+  font-style: normal;
+  font-weight: 400;
+  text-transform: none;
+  letter-spacing: 0;
+}
+.asp-finer-head h4 {
+  margin: 0;
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.asp-years {
+  display: flex;
+  gap: 4px;
+}
+.asp-years button {
+  padding: 3px 9px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink);
+  font-size: 0.7rem;
+  cursor: pointer;
+}
+.asp-years button.is-on {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+.asp-finer-note {
+  margin: 7px 0 10px;
+  font-size: 0.7rem;
+  color: var(--muted);
+  max-width: 72ch;
+}
+.asp-strip + .asp-strip {
+  margin-top: 10px;
+}
+.asp-strip-grid {
+  display: grid;
+  gap: 3px;
+  align-items: center;
+}
+.asp-strip-col {
+  font-size: 0.66rem;
+  font-weight: 600;
+  text-align: center;
+  color: var(--muted);
+}
+.asp-strip-name {
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+.asp-cell {
+  padding: 5px 2px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 0.7rem;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  cursor: pointer;
+}
+.asp-cell.is-met {
+  background: var(--good-soft);
+  border-color: var(--good);
+  color: var(--good-deep);
+}
+.asp-cell.is-miss {
+  background: var(--critical-soft);
+  border-color: var(--critical);
+  color: var(--critical-deep);
+}
+.asp-cell.is-on {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.asp-cell.is-empty {
+  color: var(--muted);
+  border-style: dashed;
+  text-align: center;
+  font-size: 0.7rem;
+  padding: 5px 2px;
+}
+
+/* ── supply: chain bar, matrices, stage key ─────────────────────────────────────────────── */
+
+.asp-chainbar {
+  display: flex;
+  gap: 2px;
+  margin: 14px 0 0;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+.asp-chainseg {
+  flex-basis: 0;
+  min-width: 68px;
+  padding: 10px 12px;
+  color: var(--ink);
+}
+.asp-chainseg b {
+  display: block;
+  font-family: var(--font-display);
+  font-size: 1.1rem;
+  line-height: 1;
+}
+.asp-chainseg i {
+  display: block;
+  margin-top: 3px;
+  font-size: 0.64rem;
+  font-style: normal;
+  line-height: 1.3;
+}
+.asp-chain-read {
+  margin: 12px 0 0;
+  max-width: 82ch;
+  font-size: 0.82rem;
+  line-height: 1.6;
+  color: var(--muted);
+}
+.asp-chain-read b {
+  color: var(--ink);
+}
+
+/* the four stages, as fills. Lightness carries the order (pale -> solid) so the chain reads
+   left to right without relying on hue alone. */
+.stage-not_applicable {
+  background: var(--map-no-data);
+  color: var(--ink);
+}
+.stage-not_reported {
+  background: var(--warning-soft);
+  color: var(--warning-deep);
+}
+.stage-not_comparable {
+  background: #cfe0ee;
+  color: #204763;
+}
+.stage-compared {
+  background: var(--good-soft);
+  color: var(--good-deep);
+}
+:root[data-theme='dark'] .stage-not_applicable {
+  background: #3a352f;
+  color: var(--muted);
+}
+:root[data-theme='dark'] .stage-not_reported {
+  background: #4a3a1c;
+  color: #f3dfb5;
+}
+:root[data-theme='dark'] .stage-not_comparable {
+  background: #27404f;
+  color: #cfe4f2;
+}
+:root[data-theme='dark'] .stage-compared {
+  background: #1f4428;
+  color: #cdeccf;
+}
+
+.asp-matrices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 12px;
+  margin-top: 16px;
+}
+.asp-matrix {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  padding: 14px 16px 16px;
+}
+.asp-matrix header h3 {
+  margin: 0;
+  font-size: 0.9rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+.asp-matrix header p {
+  margin: 2px 0 10px;
+  font-size: 0.7rem;
+  color: var(--muted);
+  line-height: 1.35;
+}
+.asp-grid {
+  display: grid;
+  gap: 3px;
+  align-items: center;
+}
+.asp-grid-col {
+  font-size: 0.66rem;
+  font-weight: 600;
+  text-align: center;
+  color: var(--muted);
+}
+.asp-grid-name {
+  font-size: 0.72rem;
+  font-weight: 600;
+  padding-right: 6px;
+  line-height: 1.25;
+}
+.asp-cellbox {
+  position: relative;
+  height: 28px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  padding: 0;
+}
+.asp-cellbox.is-missing {
+  background: repeating-linear-gradient(45deg, transparent, transparent 3px, var(--line) 3px, var(--line) 4px);
+  cursor: default;
+}
+.asp-cellbox.is-on {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.asp-cellbox:hover:not(.is-missing) {
+  border-color: var(--ink);
+}
+/* a compared cell carries the sheet's verdict as a centred mark; stage colour stays the fill */
+.asp-cellbox-mark {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+.verdict-met .asp-cellbox-mark {
+  background: var(--good);
+}
+.verdict-not_met .asp-cellbox-mark {
+  background: var(--critical);
+}
+.verdict-mixed .asp-cellbox-mark {
+  background: linear-gradient(90deg, var(--good) 50%, var(--critical) 50%);
+}
+.verdict-na .asp-cellbox-mark {
+  border: 1.5px solid currentColor;
+  background: transparent;
+}
+
+.asp-key {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 8px 18px;
+  margin: 16px 0 0;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  list-style: none;
+}
+.asp-key li {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  gap: 3px 9px;
+}
+.asp-key-swatch {
+  position: relative;
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  margin-top: 2px;
+  grid-row: span 2;
+}
+.asp-key-swatch.verdict-met::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--good);
+}
+.asp-key b {
+  font-size: 0.74rem;
+  font-weight: 700;
+}
+.asp-key span {
+  font-size: 0.7rem;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.asp-hint {
+  margin: 14px 0 0;
+  padding: 16px 18px;
+  border: 1px dashed var(--line);
+  border-radius: var(--radius);
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+/* ── the record panel, shared by both aspects ───────────────────────────────────────────── */
+
+.asp-record {
+  position: relative;
+}
+.asp-record--wide {
+  margin-top: 14px;
+}
+.asp-record header {
+  padding-bottom: 10px;
+  margin-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+}
+.asp-record h3 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.02rem;
+  font-weight: 600;
+}
+.asp-record-period {
+  margin-left: 7px;
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--control-track, var(--mv-active));
+  font-family: var(--font-sans);
+  font-size: 0.66rem;
+  font-weight: 600;
+  vertical-align: 2px;
+}
+.asp-verdict {
+  display: inline-block;
+  margin: 8px 0 0;
+  padding: 3px 10px;
+  border-radius: var(--radius-pill);
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+.asp-verdict.is-met {
+  background: var(--good-soft);
+  color: var(--good-deep);
+}
+.asp-verdict.is-miss {
+  background: var(--critical-soft);
+  color: var(--critical-deep);
+}
+.asp-verdict.is-na {
+  background: var(--control-track, var(--mv-active));
+  color: var(--muted);
+}
+.asp-record-close {
+  position: absolute;
+  top: 12px;
+  right: 14px;
+  width: 26px;
+  height: 26px;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ink);
+  font-size: 1rem;
+  line-height: 1;
+  cursor: pointer;
+}
+.asp-record h4 {
+  margin: 14px 0 6px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.asp-record-cols {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 0 22px;
+}
+.asp-record-cols h4:first-child {
+  margin-top: 0;
+}
+
+.asp-field {
+  margin: 0 0 9px;
+}
+.asp-field > span {
+  display: block;
+  font-size: 0.66rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  margin-bottom: 2px;
+}
+.asp-field > b {
+  display: block;
+  font-size: 0.78rem;
+  font-weight: 400;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.asp-field--strong > b {
+  font-weight: 600;
+}
+.asp-field a {
+  color: var(--accent-text);
+}
+.asp-field--list ul {
+  margin: 0;
+  padding-left: 16px;
+  font-size: 0.78rem;
+  line-height: 1.55;
+}
+.asp-field--list li b {
+  margin-right: 6px;
+}
+
+.asp-obs {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.asp-obs p {
+  margin: 0;
+  font-size: 0.78rem;
+  line-height: 1.6;
+  color: var(--muted);
+}
+.asp-links {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.asp-links p {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  margin: 0 0 5px;
+  font-size: 0.74rem;
+}
+.asp-links span {
+  font-weight: 600;
+  color: var(--muted);
+}
+.asp-links a {
+  color: var(--accent-text);
+}
+.asp-record-id {
+  margin: 12px 0 0;
+  font-size: 0.64rem;
+  color: var(--muted);
+  font-style: italic;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ── compare: the series pick list and the per-state chains ─────────────────────────────── */
+
+.asp-legend-static {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 9px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+.asp-legend-static i {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+
+.asp-picklist {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 14px 24px;
+  margin-top: 14px;
+  padding: 16px 18px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+.asp-picklist h4 {
+  margin: 0 0 8px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.asp-picklist label {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  gap: 8px;
+  align-items: start;
+  margin-bottom: 7px;
+  font-size: 0.76rem;
+  line-height: 1.45;
+  cursor: pointer;
+}
+.asp-picklist input {
+  margin: 2px 0 0;
+  accent-color: var(--accent);
+}
+
+.asp-compare-chains {
+  display: grid;
+  gap: 12px;
+  margin-top: 16px;
+}
+.asp-compare-chains h4 {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0 0 6px;
+  font-size: 0.86rem;
+  font-weight: 700;
+}
+.asp-compare-chains h4 span {
+  font-size: 0.68rem;
+  font-weight: 400;
+  color: var(--muted);
+}
+.asp-matrix-title {
+  margin: 22px 0 4px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.asp-compare-grid {
+  display: grid;
+  gap: 6px 8px;
+  align-items: center;
+  margin-top: 10px;
+}
+.asp-compare-grid .asp-grid-col a {
+  color: inherit;
+}
+.asp-chainbar--mini {
+  margin: 0;
+  gap: 1px;
+}
+.asp-chainbar--mini .asp-chainseg {
+  min-width: 0;
+  padding: 5px 4px;
+  text-align: center;
+}
+.asp-chainbar--mini .asp-chainseg b {
+  font-family: var(--font-sans);
+  font-size: 0.68rem;
+  font-weight: 700;
+}
+
+/* the record column sits beside a chart that is much shorter than it: hold it to the viewport
+   and let it scroll on its own, rather than stretching the page to the length of a regulation */
+@media (min-width: 1101px) {
+  .asp-body > .asp-record {
+    position: sticky;
+    top: 16px;
+    max-height: calc(100vh - 32px);
+    overflow-y: auto;
+  }
+}
+
+/* ── quick comparison (/glance), prefix qcn-* ───────────────────────────────────────────── */
+
+.qcn {
+  margin-top: 16px;
+}
+.qcn-yearbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 12px 0 0;
+}
+.qcn-yearbar > span {
+  font-size: 0.66rem;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-right: 4px;
+}
+.qcn-yearbar button {
+  padding: 4px 11px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink);
+  font-size: 0.74rem;
+  cursor: pointer;
+}
+.qcn-yearbar button.is-on {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+.qcn-yearbar em {
+  font-size: 0.74rem;
+  color: var(--muted);
+}
+.qcn-note {
+  max-width: 88ch;
+  margin: 12px 0 0;
+  line-height: 1.55;
+}
+
+.qcn-blocks {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(420px, 1fr));
+  gap: 12px;
+  margin-top: 14px;
+}
+.qcn-block {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  padding: 13px 16px 15px;
+}
+.qcn-block h3 {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 0 0 9px;
+  font-family: var(--font-display);
+  font-size: 0.98rem;
+  font-weight: 600;
+}
+.qcn-block h3 a {
+  color: inherit;
+  text-decoration: none;
+}
+.qcn-block h3 a:hover {
+  text-decoration: underline;
+}
+.qcn-block h3 span {
+  font-family: var(--font-sans);
+  font-size: 0.66rem;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.qcn-bar {
+  display: grid;
+  grid-template-columns: minmax(130px, 220px) minmax(0, 1fr) 46px;
+  gap: 9px;
+  align-items: center;
+  margin-bottom: 5px;
+}
+.qcn-bar-name {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  font-size: 0.66rem;
+  color: var(--muted);
+  line-height: 1.25;
+}
+/* both lines clip with an ellipsis of their own; the full wording is on the row's title */
+.qcn-bar-name b,
+.qcn-bar-name em {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.qcn-bar-name b {
+  font-size: 0.72rem;
+  color: var(--ink);
+}
+.qcn-bar-name em {
+  font-style: normal;
+}
+.qcn-bar-track {
+  position: relative;
+  height: 14px;
+  border-radius: 3px;
+  background: var(--control-track, var(--mv-active));
+  overflow: hidden;
+}
+.qcn-bar-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 3px;
+  background: var(--accent);
+}
+.qcn-bar-fill.is-met {
+  background: var(--good);
+}
+.qcn-bar-fill.is-miss {
+  background: var(--critical);
+}
+.qcn-bar-std {
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  width: 2px;
+  background: var(--chart-benchmark);
+}
+.qcn-bar-value {
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.qcn-missing {
+  margin: 16px 0 0;
+  padding: 13px 16px;
+  border: 1px dashed var(--line);
+  border-radius: var(--radius);
+  font-size: 0.76rem;
+  line-height: 1.55;
+  color: var(--muted);
+}

@@ -8,10 +8,11 @@ import StateSearch from './StateSearch';
 import ComparePanel from './ComparePanel';
 import { compareColor, MAP_STATUS_LABEL } from '@/lib/computations';
 import { LANDING_HREF, MAP_HREF, MAP_VIEW_PARAM, MAP_VIEW_VALUE } from '@/lib/routes';
-import type { IndiaGeoJSON, MasterData } from '@/lib/types';
+import type { IndiaGeoJSON, ServiceData, SupplyData } from '@/lib/types';
 
 interface Props {
-  master: MasterData | null;
+  service: ServiceData | null;
+  supply: SupplyData | null;
   geojson: IndiaGeoJSON;
   compareSet: string[];
   onToggleState: (name: string) => void;
@@ -45,7 +46,8 @@ const EXPLORE_ANIM_MS = 680;
  * breakpoint the two stack in a normal scrolling column instead (the map view is taller than a phone
  * screen). */
 export default function HeroSection({
-  master,
+  service,
+  supply,
   geojson,
   compareSet,
   onToggleState,
@@ -291,7 +293,8 @@ export default function HeroSection({
             renderSearch={(hintId) => (
               <StateSearch
                 names={regionNames}
-                master={master}
+                service={service}
+                supply={supply}
                 compareMode={compareMode}
                 compareSet={compareSet}
                 onSelect={handleSearchSelect}
@@ -312,7 +315,8 @@ export default function HeroSection({
         <div className="hero-map-stage">
           <div className="hero-map-inner">
             <HeroMap
-              master={master}
+              service={service}
+              supply={supply}
               geojson={geojson}
               compareColorOf={(name) => compareColor(compareSet, name)}
               onStateClick={handleStateClick}

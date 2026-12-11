@@ -1,6 +1,7 @@
 import { CATEGORICAL, MAP_STATUS } from './colors';
-import { rowHasReportedFigure } from './master';
-import type { AccessibilityData, DiscomAccessibility, MasterData } from './types';
+import { serviceHasFigures, serviceHasRows } from './service';
+import { supplyHasReported, supplyHasRows } from './supply';
+import type { AccessibilityData, DiscomAccessibility, ServiceData, SupplyData } from './types';
 
 /** Color assigned to a state currently in the comparison set, by selection order (null if not selected). */
 export function compareColor(compareSet: string[], name: string): string | null {
@@ -8,30 +9,52 @@ export function compareColor(compareSet: string[], name: string): string | null 
   return idx === -1 ? null : CATEGORICAL[idx % CATEGORICAL.length];
 }
 
-/** Whether DISCOM_SoP_master.xlsx has any row for this state, gates whether it's on the map as
- * anything but "Coming soon". True even when none of its rows carries a reported figure (see
- * stateMapStatus for the "tracked but no data" split). */
-export function stateIsTracked(master: MasterData | null | undefined, state: string): boolean {
-  return !!master && master.rows.some((r) => r.state === state);
+/** What a state has in each of the two aspects, asked separately and never merged. The two
+ * datasets cover different states (service 13, supply 7), so "is this state tracked" has two
+ * answers, and the state page shows only the aspects the state actually has.
+ *
+ *   'none'      the dataset has no row for the state
+ *   'listed'    it has rows, but nothing that counts as reported data
+ *   'reported'  it has at least one reported figure (service) or reported cell (supply) */
+export type AspectStatus = 'none' | 'listed' | 'reported';
+
+export interface StateAspects {
+  service: AspectStatus;
+  supply: AspectStatus;
 }
 
-/** Whether any of this state's rows carries a reported figure (rowHasReportedFigure), what
- * distinguishes the map's "Tracked, Data Reported" fill from "Tracked, Data Not Reported". */
-export function stateHasReportedData(master: MasterData | null | undefined, state: string): boolean {
-  return stateReportedYears(master, state).length > 0;
+export function stateAspects(service: ServiceData | null, supply: SupplyData | null, state: string): StateAspects {
+  return {
+    service: serviceHasFigures(service, state) ? 'reported' : serviceHasRows(service, state) ? 'listed' : 'none',
+    supply: supplyHasReported(supply, state) ? 'reported' : supplyHasRows(supply, state) ? 'listed' : 'none',
+  };
 }
 
-/** The fiscal years (raw "2023-24" keys) in which this state has a reported figure, by the same
- * rule as stateHasReportedData. */
-export function stateReportedYears(master: MasterData | null | undefined, state: string): string[] {
+/** Whether either dataset carries this state at all — gates whether the map shows it as
+ * anything but "Coming soon". */
+export function stateIsTracked(service: ServiceData | null, supply: SupplyData | null, state: string): boolean {
+  const a = stateAspects(service, supply, state);
+  return a.service !== 'none' || a.supply !== 'none';
+}
+
+/** Whether either dataset carries reported data for this state. */
+export function stateHasReportedData(service: ServiceData | null, supply: SupplyData | null, state: string): boolean {
+  const a = stateAspects(service, supply, state);
+  return a.service === 'reported' || a.supply === 'reported';
+}
+
+/** The financial years in which the state has a reported service figure or a reported supply
+ * cell, across both datasets. */
+export function stateReportedYears(service: ServiceData | null, supply: SupplyData | null, state: string): string[] {
   const years = new Set<string>();
-  for (const r of master?.rows ?? []) if (r.state === state && rowHasReportedFigure(r)) years.add(r.financial_year);
+  for (const r of service?.rows ?? []) if (r.state === state && r.value != null) years.add(r.financial_year);
+  for (const r of supply?.rows ?? []) {
+    if (r.state === state && (r.stage === 'not_comparable' || r.stage === 'compared')) years.add(r.financial_year);
+  }
   return [...years].sort();
 }
 
 export type StateMapStatus = 'tracked' | 'no-data' | 'idle';
-
-const statusCache = new WeakMap<MasterData, Map<string, StateMapStatus>>();
 
 /** The one wording for each map status, the home map legend and the state search list (visible
  * swatch labels and screen-reader text) both read from here so they can never drift apart. */
@@ -41,20 +64,28 @@ export const MAP_STATUS_LABEL: Record<StateMapStatus, string> = {
   idle: 'Coming soon',
 };
 
-/** Three-way map status for a state: 'idle' (no rows in the master sheet, "Coming soon", not
- * clickable), 'no-data' (has rows, but none with a reported figure, still clickable, since its
- * standards and the sheet's notes are real content), or 'tracked' (has a reported figure). */
-export function stateMapStatus(master: MasterData | null | undefined, state: string): StateMapStatus {
-  if (!master) return 'idle';
-  // the map asks for every state on every render, so the 12k-row scan runs once per dataset
-  let byState = statusCache.get(master);
+const statusCache = new WeakMap<ServiceData, Map<string, StateMapStatus>>();
+
+/** Three-way map status for a state, over both datasets: 'idle' (in neither, "Coming soon",
+ * not clickable), 'no-data' (in one or both but with nothing reported — still clickable, its
+ * standards and the sheets' notes are real content), 'tracked' (something is reported).
+ *
+ * Cached per service dataset: the map asks for every state on every render, and the scan is
+ * over ~3,900 rows. */
+export function stateMapStatus(service: ServiceData | null, supply: SupplyData | null, state: string): StateMapStatus {
+  if (!service && !supply) return 'idle';
+  let byState = service ? statusCache.get(service) : undefined;
   if (!byState) {
-    byState = new Map();
-    for (const r of master.rows) {
-      if (rowHasReportedFigure(r)) byState.set(r.state, 'tracked');
+    byState = new Map<string, StateMapStatus>();
+    for (const r of service?.rows ?? []) {
+      if (r.value != null) byState.set(r.state, 'tracked');
       else if (!byState.has(r.state)) byState.set(r.state, 'no-data');
     }
-    statusCache.set(master, byState);
+    for (const r of supply?.rows ?? []) {
+      if (r.stage === 'not_comparable' || r.stage === 'compared') byState.set(r.state, 'tracked');
+      else if (!byState.has(r.state)) byState.set(r.state, 'no-data');
+    }
+    if (service) statusCache.set(service, byState);
   }
   return byState.get(state) ?? 'idle';
 }

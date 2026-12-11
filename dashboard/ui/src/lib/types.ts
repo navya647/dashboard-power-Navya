@@ -242,3 +242,154 @@ export interface MasterData {
   families: Record<string, { name: string; unit: string | null }>;
   rows: MasterRow[];
 }
+
+/* ────────────────────────────────────────────────────────────────────────────────────────────
+ * The two aspects (December 2026). The site reads two source workbooks and keeps them as two
+ * datasets with two shapes, because they answer two different questions and one schema cannot
+ * hold both honestly:
+ *
+ *   service  "All states - tidy data.xlsx"            a measurement dataset: 1,788 figures
+ *            -> service.json, extraction_service.py   already standardised to "% of cases
+ *                                                     within time limit" against a numeric
+ *                                                     standard. Plotted and compared.
+ *
+ *   supply   "Data_04.12.26_Quality of Supply.xlsm"   an accountability dataset: a complete
+ *            -> supply.json, extraction_supply.py     20x5x5 grid in which the chain breaks
+ *                                                     before a number exists in 445 of 500
+ *                                                     cells. Shown as a chain, never plotted.
+ *
+ * Both files arrive packed (see lib/packed.ts) and are unpacked in DataContext.
+ * ──────────────────────────────────────────────────────────────────────────────────────────── */
+
+/** One row of the service workbook: all 30 of its columns verbatim, blanks as null, plus the
+ * six mechanical fields extraction_service.py adds. Nothing here is reworded or aggregated. */
+export interface ServiceRow {
+  /** '<sheet>:<row number>' in the workbook */
+  id: string;
+  state: string;
+  discom: string;
+  financial_year: string;
+  /** 'FY', 'Q1'–'Q4', or a month ('Apr 2022') — the row's own reporting period */
+  period: string;
+  indicator_category: string;
+  /** one of the sheet's four groups; the only cross-state grouping there is */
+  indicator_group: string;
+  indicator_name_as_in_file: string;
+  /** the urban/rural/LT/"additional information required" split; part of the series identity */
+  sub_type: string | null;
+  indicator_definition: string | null;
+  applicable_regulation: string | null;
+  regulation_applicability_note: string | null;
+  regulation_clause_page: string | null;
+  standard_in_regulation: string | null;
+  standard_standardised_value: number | null;
+  standard_standardised_unit: string | null;
+  reported_data_as_reported: string | number | null;
+  reported_data_as_reported_unit: string | null;
+  reported_data_source_file: string | null;
+  reported_data_source_link: string | null;
+  reported_data_location: string | null;
+  documentation_of_annualisation: string | null;
+  reported_data_standardised: number | null;
+  reported_data_standardised_unit: string | null;
+  documentation_of_standardisation: string | null;
+  /** the sheet's own 'Yes'/'No' */
+  comparison_possible: string | null;
+  /** the sheet's own 'Yes'/'No'/'N/A' — never re-derived here */
+  standard_met: string | null;
+  if_comparison_not_possible_why: string | null;
+  data_type: string | null;
+  review_flag: string | null;
+  review_note: string | null;
+  period_kind: 'FY' | 'Q' | 'M';
+  /** sort order inside one year: FY 0, Q1–Q4 1–4, Apr–Mar 1–12 */
+  period_index: number;
+  /** `reported_data_standardised` when that cell is a number, else null */
+  value: number | null;
+  /** `standard_standardised_value` when that cell is a number, else null */
+  standard_value: number | null;
+  /** '<group>|<name>|<sub_type>'; (state, discom, series, year, period) is unique */
+  series: string;
+}
+
+export interface ServiceData {
+  aspect: 'service';
+  title: string;
+  source: string;
+  row_count: number;
+  states: string[];
+  years: string[];
+  groups: string[];
+  /** DISCOM codes per state, in sheet order */
+  discoms: Record<string, string[]>;
+  units: string[];
+  rows: ServiceRow[];
+}
+
+/** How far the accountability chain got for one supply cell. Each step is read off one named
+ * column of the sheet (`stage_column`), never inferred from prose. */
+export type SupplyStage = 'not_applicable' | 'not_reported' | 'not_comparable' | 'compared';
+
+/** The verdict colour for a `compared` cell, from the Y and N tokens in the sheet's own
+ * "was the standard met?" cell (N/A ignored). The cell's wording is what the page shows;
+ * this only picks a colour. */
+export type SupplyVerdict = 'met' | 'not_met' | 'mixed' | 'na';
+
+/** One cell of the supply grid: all 23 source columns verbatim plus six mechanical fields. */
+export interface SupplyRow {
+  id: string;
+  state: string;
+  /** the name as written, code and all: 'TP Central Odisha Distribution Limited (TPCODL)' */
+  discom: string;
+  financial_year: string;
+  indicator_category: string;
+  /** 'SAIDI – System Average Interruption Duration Index' */
+  indicator_name: string;
+  applicable: string | null;
+  not_applicable_why: string | null;
+  definition: string | null;
+  scope: string | null;
+  regulation: string | null;
+  regulation_sources: string | null;
+  standard_specifies: string | null;
+  reporting_mandated: string | null;
+  /** exactly as reported, at the source's own granularity; never parsed into a number */
+  reported_data: string | number | null;
+  reported_sources: string | null;
+  annualised: string | null;
+  annualisation_note: string | null;
+  comparison_possible: string | null;
+  /** the sheet's own wording, often per quarter: 'Q1: Y; Q2: N (non-agricultural); …' */
+  standard_met: string | null;
+  why_not_comparable: string | null;
+  regulation_urls: string | null;
+  reported_urls: string | null;
+  observations: string | null;
+  discom_code: string;
+  discom_name: string;
+  /** 'SAIDI' | 'SAIFI' | 'MAIFI' | 'Voltage Variation' | 'Hours of Supply' */
+  indicator: string;
+  stage: SupplyStage;
+  /** the header that decided `stage`, so the page can cite it */
+  stage_column: string;
+  verdict: SupplyVerdict;
+}
+
+export interface SupplyStageMeta {
+  key: SupplyStage;
+  label: string;
+  column: string;
+}
+
+export interface SupplyData {
+  aspect: 'supply';
+  title: string;
+  source: string;
+  row_count: number;
+  states: string[];
+  years: string[];
+  indicators: string[];
+  discoms: Record<string, { code: string; name: string }[]>;
+  stages: SupplyStageMeta[];
+  rows: SupplyRow[];
+}

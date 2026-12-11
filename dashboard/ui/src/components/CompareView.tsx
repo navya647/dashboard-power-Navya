@@ -1,122 +1,45 @@
 'use client';
 
 import '@/lib/chartSetup';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { Line } from 'react-chartjs-2';
 import { MAP_HREF } from '@/lib/routes';
 import { useData } from '@/lib/DataContext';
 import { CATEGORICAL } from '@/lib/colors';
-import { compareColor, stateHasReportedData } from '@/lib/computations';
-import { masterYears, rowsForState, stateDiscoms, type MasterDiscom } from '@/lib/master';
-import { plotBenchmark, plotFigure } from '@/lib/plotFigures';
-import type { MasterRow } from '@/lib/types';
-import DiscomMultiSelect from './DiscomMultiSelect';
-import IndicatorSelect, { type IndicatorOption } from './IndicatorSelect';
-import MasterIndicator from './MasterIndicator';
-import StateShape from './StateShape';
+import { cssVar, useThemeTick } from '@/lib/chartTheme';
+import { fyLabel } from '@/lib/format';
+import { seriesIn, seriesStrength, type ServiceSeries } from '@/lib/service';
+import { STAGE_LABEL, STAGE_ORDER, stageTally } from '@/lib/supply';
+import type { ServiceRow, SupplyData } from '@/lib/types';
 
-// a row the sheet itself words as the whole DISCOM's figure ("Overall standard", "All feeder
-// categories", "… combined") rather than one area's or class's
-const OVERALL = /\boverall\b|\ball feeder|\bcombined\b/i;
-
-/** One family's rows, at most one per DISCOM × year where the sheet defensibly gives one: when a
- * DISCOM-year has several rows (urban / rural / overall …) and exactly one is worded as the
- * overall figure, keep only that one; otherwise keep them all, since picking one would be a guess. */
-function annualView(rows: MasterRow[]): MasterRow[] {
-  const groups = new Map<string, MasterRow[]>();
-  for (const r of rows) {
-    const k = `${r.indicator_family}|${r.discom_code}|${r.financial_year}`;
-    (groups.get(k) ?? groups.set(k, []).get(k)!).push(r);
-  }
-  const keep = new Set<MasterRow>();
-  for (const g of groups.values()) {
-    const overall = g.filter((r) => OVERALL.test(r.indicator));
-    (g.length > 1 && overall.length === 1 ? overall : g).forEach((r) => keep.add(r));
-  }
-  return rows.filter((r) => keep.has(r));
-}
-
-// Rows kept out of the default view only; they stay selectable. A figure stated per kW of connected
-// load though the sheet's unit says per consumer (Odisha, TGSPDCL), a year total that disagrees with
-// its own quarters (TGNPDCL SAIDI FY26: 1,693 vs about 365), MSEDCL's % shares (12-66%, far below
-// every other DISCOM: likely another basis).
-const PER_LOAD = /per kw|connected load/i;
-const DEFAULT_EXCLUDE = new Set(['TGNPDCL-2025-26-51']);
-const figUnit = (r: MasterRow) => (plotFigure(r)?.unit ?? r.unit ?? '').toLowerCase();
-const defaultEligible = (r: MasterRow) =>
-  !DEFAULT_EXCLUDE.has(r.id) && !PER_LOAD.test(r.reported_data ?? '') && !(r.discom_code === 'MSEDCL' && figUnit(r) === '%');
-
-const CONSUMER_FACING = /SAIDI|SAIFI|billing|meter|transformer failure/i;
-
-interface FamilyFit {
-  score: number;
-  /** DISCOMs with default-eligible figures in the family's main unit */
-  discoms: Set<string>;
-  /** latest year at least two of the selected states (or, for one state, two DISCOMs) have figures */
-  latestShared: string | null;
-}
-
-/** Internal only, never shown (user, 29 Oct 2026): how well one family compares across the selected
- * states. Only default-eligible figures in the unit most of them use count. Tier 1 = figures shared
- * across states in 2+ years and a drawn benchmark in every state, tier 2 = shared in 2+ years, tier
- * 3 = the rest; then shared years, consumer-facing families, DISCOMs with figures. The sheet's
- * Met/Not met is not used. */
-function familyFit(rows: MasterRow[], states: string[]): FamilyFit {
-  const ok = rows.filter(defaultEligible);
-  const units = new Map<string, number>();
-  ok.forEach((r) => units.set(figUnit(r), (units.get(figUnit(r)) ?? 0) + 1));
-  const main = [...units].sort((a, b) => b[1] - a[1])[0]?.[0];
-  const inUnit = ok.filter((r) => figUnit(r) === main);
-  const byYear = new Map<string, { states: Set<string>; discoms: Set<string> }>();
-  for (const r of inUnit) {
-    const y = byYear.get(r.financial_year) ?? byYear.set(r.financial_year, { states: new Set(), discoms: new Set() }).get(r.financial_year)!;
-    y.states.add(r.state);
-    y.discoms.add(r.discom_code);
-  }
-  const shared = [...byYear].filter(([, y]) => (states.length > 1 ? y.states.size >= 2 : y.discoms.size >= 2)).map(([fy]) => fy).sort();
-  const benchStates = new Set(inUnit.filter((r) => plotBenchmark(r, plotFigure(r))).map((r) => r.state));
-  const discoms = new Set(inUnit.map((r) => r.discom_code));
-  const tier = shared.length >= 2 && states.every((s) => benchStates.has(s)) ? 1 : shared.length >= 2 ? 2 : 3;
-  const f = rows[0]?.indicator_family ?? '';
-  return {
-    score: (3 - tier) * 100000 + shared.length * 1000 + (CONSUMER_FACING.test(f) ? 500 : 0) + discoms.size * 10 + benchStates.size,
-    discoms,
-    latestShared: shared[shared.length - 1] ?? null,
-  };
-}
-
+/** Compare (/compare?states=…), rebuilt December 2026 for the two-aspect architecture.
+ *
+ * Comparing states is where the difference between the two aspects bites hardest, so the page
+ * compares them differently rather than pretending to one method:
+ *
+ *   Service   states word their indicators differently, but the workbook files every one of
+ *             them under four shared groups and standardises the figure to one unit. So the
+ *             comparison is at group level: every state's series is drawn as its own line,
+ *             labelled with the state, the DISCOM and that state's own wording. Nothing is
+ *             averaged across states and no two states' wordings are treated as the same
+ *             indicator — they are simply laid side by side in one unit.
+ *
+ *   Supply    there is nothing to lay side by side: a comparable figure exists in two of the
+ *             seven states. What does compare is how far each state's regulation and reporting
+ *             get, so the comparison is the chain itself, state by state and indicator by
+ *             indicator.
+ */
 interface Props {
   states: string[];
 }
 
-/** "One selected jurisdiction has nothing reported" / "none of them do", phrased as *currently*
- * unavailable (data may arrive later), never as "they don't overlap". */
-function dataAvailabilityMessage(jurisdictions: string[], lacking: string[]): string | null {
-  if (lacking.length === 0) return null;
-  if (lacking.length === jurisdictions.length) {
-    return jurisdictions.length === 2
-      ? 'Reported performance data is currently unavailable for both selected jurisdictions. Standards are shown where available.'
-      : 'Reported performance data is currently unavailable for all selected jurisdictions. Standards are shown where available.';
-  }
-  const names = lacking.length === 1 ? lacking[0] : lacking.slice(0, -1).join(', ') + ' and ' + lacking[lacking.length - 1];
-  return `Reported performance data is currently unavailable for ${names}. Available standards are shown where captured.`;
-}
+type Aspect = 'service' | 'supply';
 
-/** The Compare results view, read from DISCOM_SoP_master.xlsx like the State page. States name
- * their indicators differently, so they're matched on the sheet's `indicator_family`: an indicator
- * is offered only when every selected state has rows for it (among its ticked DISCOMs). Each
- * selected indicator is one MasterIndicator (the State page's module) over every selected state's
- * rows, so every line is a real DISCOM's own figures, shown exactly as the sheet has them. */
 export default function CompareView({ states }: Props) {
-  const { master, geojson, loading, error } = useData();
+  const { service, supply, loading, error } = useData();
   const router = useRouter();
-  // per state; an empty list means all of that state's DISCOMs
-  const [selectedDiscoms, setSelectedDiscoms] = useState<Record<string, string[]>>({});
-  // null until the viewer picks, meaning "the default indicator"
-  const [selectedFamilies, setSelectedFamilies] = useState<string[] | null>(null);
-
-  if (loading) return <p className="detail-placeholder">Loading…</p>;
-  if (error || !master) return <p className="detail-placeholder">Could not load dashboard data.</p>;
+  const [aspect, setAspect] = useState<Aspect>('service');
 
   const back = (
     <button type="button" className="back-btn" onClick={() => router.push(MAP_HREF)}>
@@ -127,62 +50,21 @@ export default function CompareView({ states }: Props) {
     </button>
   );
 
+  if (loading) return <p className="detail-placeholder">Loading…</p>;
+  if (error || (!service && !supply)) return <p className="detail-placeholder">Could not load dashboard data.</p>;
+
   if (states.length < 2) {
     return (
       <div className="state-page">
-        <p className="detail-placeholder">Pick at least 2 jurisdictions to compare from the map explorer.</p>
+        <p className="detail-placeholder">Pick at least two states to compare from the map.</p>
         {back}
       </div>
     );
   }
 
-  const YEARS_ASC = masterYears(master);
-
-  // every selected state's DISCOMs as one list, each with its own fixed hue
-  const discomsByState = new Map(states.map((s) => [s, stateDiscoms(master, s)]));
-  const allDiscoms: MasterDiscom[] = states.flatMap((s) => discomsByState.get(s) ?? []).map((d, i) => ({ ...d, color: CATEGORICAL[i % CATEGORICAL.length] }));
-
-  // the DISCOMs the viewer has ticked (undefined until they touch that state's picker; [] = all)
-  const chosen = (s: string) => selectedDiscoms[s] ?? [];
-  // only rows with a year figure to chart (user: "lose granularity and use annual data where
-  // defensibly possible"), narrowed to the sheet's overall row where it has one
-  const rowsFor = (s: string, keys: string[]) =>
-    annualView(rowsForState(master, s).filter((r) => (keys.length === 0 || keys.includes(r.discom_code)) && plotFigure(r) != null));
-  const baseByState = new Map<string, MasterRow[]>(states.map((s) => [s, rowsFor(s, chosen(s))]));
-
-  // families every selected state has, in the first state's sheet order, grouped by the sheet's category
-  const familiesOf = (rows: MasterRow[]) => new Set(rows.map((r) => r.indicator_family));
-  const common = [...familiesOf(baseByState.get(states[0]) ?? [])].filter((f) => states.every((s) => familiesOf(baseByState.get(s) ?? []).has(f)));
-  const baseRows = states.flatMap((s) => baseByState.get(s) ?? []);
-  const fit = new Map(common.map((f) => [f, familyFit(baseRows.filter((r) => r.indicator_family === f), states)]));
-  const rank = new Map(common.map((f) => [f, fit.get(f)!.score]));
-
-  // default: the family that compares best across the selected states (familyFit)
-  const defaultFamily = common.reduce<string | null>((best, f) => (best == null || rank.get(f)! > rank.get(best)! ? f : best), null);
-  const isDefaultView = selectedFamilies == null;
-  const shownFamilies = (selectedFamilies ?? (defaultFamily ? [defaultFamily] : [])).filter((f) => common.includes(f));
-
-  // in the default view, a state the viewer hasn't narrowed ticks only the DISCOMs whose figures
-  // compare on the default family's basis (all of them when that's every DISCOM or none)
-  const defaultTicks = (s: string): string[] => {
-    if (!isDefaultView || !defaultFamily || selectedDiscoms[s] !== undefined) return chosen(s);
-    const all = discomsByState.get(s) ?? [];
-    const keep = all.filter((d) => fit.get(defaultFamily)!.discoms.has(d.code)).map((d) => d.code);
-    return keep.length === 0 || keep.length === all.length ? [] : keep;
-  };
-  const ticked = (s: string) => defaultTicks(s);
-  const rowsByState = new Map<string, MasterRow[]>(states.map((s) => [s, rowsFor(s, ticked(s))]));
-  const allRows = states.flatMap((s) => rowsByState.get(s) ?? []);
-  const familyRows = (f: string) => allRows.filter((r) => r.indicator_family === f);
-  const indicatorOpts: IndicatorOption[] = common.map((f) => ({ indicator: f, category: (familyRows(f)[0] ?? baseRows.find((r) => r.indicator_family === f))!.category, type: f }));
-
-  const shownDiscoms = allDiscoms.filter((d) => {
-    const s = states.find((st) => (discomsByState.get(st) ?? []).some((x) => x.code === d.code))!;
-    return ticked(s).length === 0 || ticked(s).includes(d.code);
-  });
-
-  const lacking = states.filter((s) => !stateHasReportedData(master, s));
-  const availabilityMessage = dataAvailabilityMessage(states, lacking);
+  const inService = states.filter((s) => service?.rows.some((r) => r.state === s));
+  const inSupply = states.filter((s) => supply?.rows.some((r) => r.state === s));
+  const shown: Aspect = aspect === 'supply' && inSupply.length >= 2 ? 'supply' : 'service';
 
   return (
     <div className="state-page">
@@ -193,68 +75,351 @@ export default function CompareView({ states }: Props) {
         </div>
       </div>
 
-      <div className="state-hero">
-        <div>
-          <h1>Performance comparison</h1>
-          {geojson && (
-            <div className="compare-shapes">
-              {states.map((name) => (
-                <div className="compare-shape" key={name}>
-                  <StateShape geojson={geojson} name={name} color={compareColor(states, name) ?? '#999'} />
-                  <span>{name}</span>
-                </div>
-              ))}
-            </div>
-          )}
-          <p className="control-hint">{states.length} jurisdictions selected</p>
+      <header className="state-hero state-hero--compact">
+        <div className="state-hero-title">
+          <div className="state-hero-text">
+            <h1>Comparing {states.join(', ')}</h1>
+            <p className="state-hero-meta">
+              The two aspects compare differently: one by the figures reported, one by how far each state’s rules and reporting reach.
+            </p>
+          </div>
         </div>
-      </div>
+      </header>
 
-      <div className="toolbar toolbar--raised">
-        {states.map((name) => {
-          const opts = (discomsByState.get(name) ?? []).map((d) => ({ key: d.code, label: d.code }));
-          return (
-            <div className="toolbar-field" key={name}>
-              <label>{name}</label>
-              <DiscomMultiSelect
-                options={opts}
-                selected={ticked(name)}
-                label={`${name} DISCOM`}
-                allLabel="All DISCOMs"
-                summaryText={(sel, o) =>
-                  sel.length === 0 || sel.length === o.length ? 'All DISCOMs' : sel.length === 1 ? (o.find((x) => x.key === sel[0])?.label ?? '1 DISCOM') : `${sel.length} DISCOMs`
-                }
-                onChange={(next) => setSelectedDiscoms((prev) => ({ ...prev, [name]: next }))}
-              />
-            </div>
-          );
-        })}
-      </div>
+      <nav className="asp-switch" aria-label="Aspect">
+        <button type="button" className={`asp-switch-btn${shown === 'service' ? ' is-on' : ''}`} disabled={inService.length < 2} onClick={() => setAspect('service')}>
+          <b>Quality of Service</b>
+          <span>{inService.length < 2 ? 'Fewer than two of the selected states are covered here' : `Reported figures side by side · ${inService.length} of ${states.length} states`}</span>
+        </button>
+        <button type="button" className={`asp-switch-btn${shown === 'supply' ? ' is-on' : ''}`} disabled={inSupply.length < 2} onClick={() => setAspect('supply')}>
+          <b>Quality of Supply</b>
+          <span>{inSupply.length < 2 ? 'Fewer than two of the selected states are covered here' : `How far the rules and reporting reach · ${inSupply.length} of ${states.length} states`}</span>
+        </button>
+      </nav>
 
-      <div className="toolbar">
-        <div className="toolbar-field toolbar-field--indicator">
-          <label>Select Indicator</label>
-          <IndicatorSelect options={indicatorOpts} selected={shownFamilies} rank={rank} onChange={setSelectedFamilies} />
-        </div>
-      </div>
-
-      {availabilityMessage && (
-        <div className="no-data-box" style={{ marginTop: 12 }}>
-          {availabilityMessage}
-        </div>
-      )}
-
-      {common.length === 0 ? (
-        <p className="detail-placeholder">No indicator has reported figures for every selected jurisdiction yet.</p>
-      ) : shownFamilies.length === 0 ? (
-        <p className="detail-placeholder">Select at least one indicator above to compare what the sheet reports for it.</p>
-      ) : (
-        <div className="im-stack">
-          {shownFamilies.map((f) => (
-            <MasterIndicator key={f} indicator={f} rows={familyRows(f)} discoms={shownDiscoms} yearsAsc={YEARS_ASC} hideTimes annualOnly chartOnly states={states} initialYear={isDefaultView ? (fit.get(f)?.latestShared ?? undefined) : undefined} />
-          ))}
-        </div>
+      {shown === 'service' && service && inService.length >= 2 && <ServiceCompare states={inService} />}
+      {shown === 'supply' && supply && inSupply.length >= 2 && <SupplyCompare data={supply} states={inSupply} />}
+      {shown === 'service' && inService.length < 2 && (
+        <p className="detail-placeholder">Fewer than two of the chosen states are covered yet. Pick two tracked states to compare.</p>
       )}
     </div>
   );
 }
+
+/* ── service: one group, every state's own series as its own line ───────────────────────── */
+
+interface CompareLine {
+  key: string;
+  label: string;
+  state: string;
+  color: string;
+  standard: number | null;
+  unit: string | null;
+  points: (ServiceRow | null)[];
+}
+
+function ServiceCompare({ states }: { states: string[] }) {
+  const { service } = useData();
+  const tick = useThemeTick();
+  const rows = useMemo(() => service?.rows.filter((r) => states.includes(r.state)) ?? [], [service, states]);
+  const groups = (service?.groups ?? []).filter((g) => states.every((s) => rows.some((r) => r.state === s && r.indicator_group === g)));
+  const [group, setGroup] = useState(groups[0] ?? '');
+  const activeGroup = groups.includes(group) ? group : groups[0];
+
+  // one entry per state × series, strongest series of each state ticked by default
+  const perState = useMemo(() => {
+    return states.map((state) => {
+      const all = seriesIn(rows.filter((r) => r.state === state && r.indicator_group === activeGroup))
+        .filter((s) => s.yearsWithFigures.length > 0)
+        .sort((a, b) => seriesStrength(b) - seriesStrength(a));
+      return { state, series: all };
+    });
+  }, [rows, states, activeGroup]);
+
+  const defaults = useMemo(() => perState.flatMap((p) => (p.series[0] ? [`${p.state}||${p.series[0].key}`] : [])), [perState]);
+  const [picked, setPicked] = useState<string[] | null>(null);
+  const on = picked ?? defaults;
+
+  if (!activeGroup) {
+    return <p className="detail-placeholder">These states have no service in common to compare.</p>;
+  }
+
+  const years = service?.years ?? [];
+  const lines: CompareLine[] = [];
+  let hue = 0;
+  for (const { state, series } of perState) {
+    for (const s of series) {
+      const key = `${state}||${s.key}`;
+      if (!on.includes(key)) continue;
+      const color = CATEGORICAL[hue % CATEGORICAL.length];
+      hue += 1;
+      for (const code of s.discoms) {
+        const mine = s.rows.filter((r) => r.discom === code && r.period_kind === 'FY');
+        const points = years.map((y) => mine.find((r) => r.financial_year === y && r.value != null) ?? null);
+        if (points.some(Boolean)) {
+          lines.push({
+            key: `${key}||${code}`,
+            label: `${state} · ${code}`,
+            state,
+            color: CATEGORICAL[(hue - 1 + lines.filter((l) => l.state === state).length) % CATEGORICAL.length] ?? color,
+            standard: s.standard,
+            unit: s.unit,
+            points,
+          });
+        }
+      }
+    }
+  }
+
+  const units = [...new Set(lines.map((l) => l.unit).filter(Boolean) as string[])];
+  const mainUnit = units[0] ?? null;
+  const drawn = lines.filter((l) => l.unit === mainUnit);
+  const offUnit = lines.length - drawn.length;
+  const standards = [...new Set(drawn.map((l) => l.standard).filter((v): v is number => v != null))];
+
+  return (
+    <div className="asp asp--service">
+      <div className="asp-groups" role="tablist" aria-label="Indicator group">
+        {groups.map((g) => (
+          <button key={g} type="button" role="tab" aria-selected={g === activeGroup} className={g === activeGroup ? 'is-on' : ''} onClick={() => { setGroup(g); setPicked(null); }}>
+            {g}
+          </button>
+        ))}
+      </div>
+
+      <p className="asp-chain-read">
+        States name these services differently, so each one is drawn as its own line, labelled with the state and the licensee. Nothing is averaged across states, and no two states’ indicators are treated as the same thing.
+      </p>
+
+      <section className="asp-chartcard">
+        <header className="asp-chartcard-head">
+          <h3>{activeGroup}</h3>
+          <p className="asp-axis">
+            {mainUnit ?? 'No standardised unit'}
+            {standards.length === 1 ? ` · Standard: ${standards[0]}%` : standards.length > 1 ? ` · Standards differ by state: ${standards.join(', ')}` : ' · No standard specified'}
+          </p>
+        </header>
+
+        {drawn.length === 0 ? (
+          <p className="asp-nochart">None of the selected indicators has a reported figure.</p>
+        ) : (
+          <CompareChart key={`${activeGroup}-${tick}`} labels={years.map(fyLabel)} lines={drawn} standards={standards} unit={mainUnit} />
+        )}
+
+        {offUnit > 0 && (
+          <p className="asp-legend-note">
+            {offUnit} further line{offUnit === 1 ? ' is' : 's are'} reported in a different unit and {offUnit === 1 ? 'is' : 'are'} left off this chart rather than converted onto the same scale.
+          </p>
+        )}
+
+        <div className="asp-legend">
+          <div className="asp-legend-keys">
+            {drawn.map((l) => (
+              <span key={l.key} className="asp-legend-static">
+                <i style={{ background: l.color }} />
+                {l.label}
+              </span>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      <div className="asp-picklist">
+        {perState.map(({ state, series }) => (
+          <div key={state}>
+            <h4>{state}</h4>
+            {series.length === 0 && <p className="asp-legend-note">No reported figures here.</p>}
+            {series.map((s) => {
+              const key = `${state}||${s.key}`;
+              return (
+                <label key={key}>
+                  <input
+                    type="checkbox"
+                    checked={on.includes(key)}
+                    onChange={() => setPicked((prev) => {
+                      const base = prev ?? defaults;
+                      return base.includes(key) ? base.filter((k) => k !== key) : [...base, key];
+                    })}
+                  />
+                  <span>
+                    {s.name}
+                    {s.subType ? ` — ${s.subType}` : ''}
+                  </span>
+                </label>
+              );
+            })}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function CompareChart({ labels, lines, standards, unit }: { labels: string[]; lines: CompareLine[]; standards: number[]; unit: string | null }) {
+  const grid = cssVar('--chart-grid', 'rgba(18,23,42,0.05)');
+  const tooltipBg = cssVar('--chart-tooltip-bg', '#1c2127');
+  const benchColor = cssVar('--chart-benchmark', 'rgba(17,17,17,0.72)');
+  const isPct = !!unit && unit.trim().startsWith('%');
+
+  return (
+    <div className="asp-chart">
+      <Line
+        data={{
+          labels,
+          datasets: [
+            ...lines.map((l) => ({
+              label: l.label,
+              data: l.points.map((r) => r?.value ?? null),
+              borderColor: l.color,
+              backgroundColor: l.color,
+              borderWidth: 2,
+              spanGaps: true,
+              pointRadius: 4,
+              pointHoverRadius: 7,
+              pointBackgroundColor: l.points.map((r) => (r && l.standard != null ? (r.standard_met === 'Yes' ? cssVar('--good', '#0ca30c') : r.standard_met === 'No' ? cssVar('--critical', '#d03b3b') : l.color) : 'transparent')),
+              pointBorderColor: l.color,
+              pointBorderWidth: 2,
+            })),
+            // each distinct standard among the drawn lines, as its own dotted line
+            ...standards.map((v) => ({
+              label: `Standard ${v}`,
+              data: labels.map(() => v),
+              borderColor: benchColor,
+              backgroundColor: benchColor,
+              borderWidth: 1.5,
+              borderDash: [5, 4],
+              pointRadius: 0,
+              pointHoverRadius: 0,
+            })),
+          ],
+        }}
+        options={{
+          responsive: true,
+          maintainAspectRatio: false,
+          animation: { duration: 400 },
+          interaction: { mode: 'nearest', intersect: true },
+          plugins: {
+            legend: { display: false },
+            tooltip: {
+              backgroundColor: tooltipBg,
+              displayColors: false,
+              callbacks: {
+                title: (items) => `${items[0]?.dataset.label} · ${items[0]?.label}`,
+                label: (c) => {
+                  const row = lines[c.datasetIndex]?.points[c.dataIndex];
+                  if (!row) return '';
+                  return `${row.value}${isPct ? '%' : ''}`;
+                },
+                afterLabel: (c) => {
+                  const row = lines[c.datasetIndex]?.points[c.dataIndex];
+                  if (!row) return '';
+                  return [row.indicator_name_as_in_file, row.sub_type ?? '', lines[c.datasetIndex].standard != null ? `Standard met: ${row.standard_met ?? 'N/A'}` : 'No standard specified'].filter(Boolean);
+                },
+              },
+            },
+          },
+          scales: {
+            y: {
+              border: { display: false },
+              grid: { color: grid },
+              beginAtZero: true,
+              min: 0,
+              ...(isPct ? { suggestedMax: 100 } : {}),
+              ticks: { font: { size: 11 }, maxTicksLimit: 6, callback: (v) => `${v}${isPct ? '%' : ''}` },
+            },
+            x: { border: { display: false }, grid: { display: false }, offset: true, ticks: { font: { size: 11.5, weight: 600 } } },
+          },
+        }}
+      />
+    </div>
+  );
+}
+
+/* ── supply: the chain, state by state ──────────────────────────────────────────────────── */
+
+function SupplyCompare({ data, states }: { data: SupplyData; states: string[] }) {
+  const rows = data.rows.filter((r) => states.includes(r.state));
+
+  return (
+    <div className="asp asp--supply">
+      <p className="asp-chain-read">
+        There is no like-for-like figure to set side by side here: for most licensees and years, either the indicator is not in the state’s regulation, nothing was reported against it, or the regulation sets no numerical benchmark. What these states can be compared on is how far each one’s rules and reporting reach.
+      </p>
+
+      <div className="asp-compare-chains">
+        {states.map((state) => {
+          const mine = rows.filter((r) => r.state === state);
+          const tally = stageTally(mine);
+          return (
+            <section key={state}>
+              <h4>
+                {state} <span>{mine.length} indicator-years</span>
+              </h4>
+              <div className="asp-chainbar">
+                {STAGE_ORDER.map((s) =>
+                  tally[s] ? (
+                    <span key={s} className={`asp-chainseg stage-${s}`} style={{ flexGrow: tally[s] }} title={`${STAGE_LABEL[s]}: ${tally[s]}`}>
+                      <b>{tally[s]}</b>
+                      <i>{STAGE_LABEL[s]}</i>
+                    </span>
+                  ) : null,
+                )}
+              </div>
+            </section>
+          );
+        })}
+      </div>
+
+      <h4 className="asp-matrix-title">Indicator by indicator</h4>
+      <p className="asp-legend-note">
+        Each bar covers one state’s licensees across every year, divided by how far that indicator gets.
+      </p>
+      <div className="asp-compare-grid" style={{ gridTemplateColumns: `minmax(120px, 160px) repeat(${states.length}, minmax(0, 1fr))` }}>
+        <span />
+        {states.map((s) => (
+          <span key={s} className="asp-grid-col">
+            {s}
+          </span>
+        ))}
+        {data.indicators.map((ind) => (
+          <IndicatorChainRow key={ind} indicator={ind} states={states} rows={rows} />
+        ))}
+      </div>
+
+      <ul className="asp-key">
+        {STAGE_ORDER.map((s) => (
+          <li key={s}>
+            <i className={`asp-key-swatch stage-${s}`} />
+            <b>{STAGE_LABEL[s]}</b>
+            <span />
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function IndicatorChainRow({ indicator, states, rows }: { indicator: string; states: string[]; rows: SupplyData['rows'] }) {
+  return (
+    <>
+      <span className="asp-grid-name">{indicator}</span>
+      {states.map((state) => {
+        const mine = rows.filter((r) => r.state === state && r.indicator === indicator);
+        const tally = stageTally(mine);
+        return (
+          <div key={state} className="asp-chainbar asp-chainbar--mini">
+            {STAGE_ORDER.map((s) =>
+              tally[s] ? (
+                <span key={s} className={`asp-chainseg stage-${s}`} style={{ flexGrow: tally[s] }} title={`${state} · ${indicator} — ${STAGE_LABEL[s]}: ${tally[s]} of ${mine.length}`}>
+                  <b>{tally[s]}</b>
+                </span>
+              ) : null,
+            )}
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
+export type { ServiceSeries };

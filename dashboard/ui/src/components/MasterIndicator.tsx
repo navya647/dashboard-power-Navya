@@ -285,7 +285,11 @@ function Evidence({ row, discom, quarters, showDefinition }: { row: MasterRow; d
   const reg = row.applicable_regulation ?? '';
   const title = citationTitle(reg);
   const list = listParts(row.reported_data);
-  const { master } = useData();
+  // SUPERSEDED (December 2026): this component belonged to the single sop_master.json build and
+  // is no longer reachable — the State page now renders ServiceLens / SupplyLens instead. It is
+  // kept only so the old module can be read while the new pages bed in; `master` no longer
+  // exists on the data context, so the sibling-row lookups below see an empty list.
+  const master = null as unknown as { rows: MasterRow[] } | null;
   // the time limit the requirement is within: the row's own time sentence where the bold line shows
   // only the threshold (Rajasthan "Restoration within 4 h (…)"), else sibling rows' (borrowedTimes)
   const ownTime = assessedAgainst(row) !== row.standard ? timeSpecified(row) : null;
@@ -404,7 +408,8 @@ function Evidence({ row, discom, quarters, showDefinition }: { row: MasterRow; d
  * otherwise one dotted line per DISCOM in its colour; labelled on the line itself. */
 function MasterTrend({ rows, discoms, yearsAsc, sheetUnit, selectedId, onSelect, annualOnly = false, yearVerdicts = false, table = false, benchStates }: { annualOnly?: boolean; yearVerdicts?: boolean; table?: boolean; benchStates?: string[]; rows: MasterRow[]; discoms: MasterDiscom[]; yearsAsc: string[]; sheetUnit: string | null; selectedId: string; onSelect: (id: string) => void }) {
   useThemeTick();
-  const { master } = useData();
+  // superseded, see the note above: no master dataset is loaded any more
+  const master = null as unknown as { rows: MasterRow[] } | null;
   const good = cssVar('--good', '#2f8f4e');
   const critical = cssVar('--critical', '#c8432f');
   const panel = cssVar('--panel', '#fff');
