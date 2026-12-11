@@ -217,6 +217,18 @@
   color: var(--muted);
 }
 
+/* Why the chart carries no standard line, or no verdict: a standard measured on a different
+   basis from the figures, one set per quarter with none for the year, or one set only in
+   words. Sits directly under the chart it explains. */
+.asp-standard-note {
+  margin: 10px 0 0;
+  padding: 9px 12px;
+  border-left: 2px solid var(--line);
+  font-size: 0.78rem;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
 .asp-legend {
   display: flex;
   flex-wrap: wrap;

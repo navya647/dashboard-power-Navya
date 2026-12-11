@@ -5,7 +5,7 @@ import { useMemo, useState } from 'react';
 import { useData } from '@/lib/DataContext';
 import { fyLabel } from '@/lib/format';
 import { slugify } from '@/lib/slug';
-import { seriesIn } from '@/lib/service';
+import { seriesIn, displayName } from '@/lib/service';
 import { STAGE_LABEL, STAGE_ORDER, stageTally } from '@/lib/supply';
 import type { ServiceRow, SupplyData } from '@/lib/types';
 
@@ -106,7 +106,7 @@ function ServiceGlance({ initialIndicator, initialYear }: Props) {
         value: r.value,
         standard: r.standard_value,
         met: r.standard_met,
-        label: `${r.indicator_name_as_in_file}${r.sub_type ? ` — ${r.sub_type}` : ''}`,
+        label: `${displayName(r.indicator_name_as_in_file)}${r.sub_type ? ` — ${r.sub_type}` : ''}`,
         row: r,
       });
     }

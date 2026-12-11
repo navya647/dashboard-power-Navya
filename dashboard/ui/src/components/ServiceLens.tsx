@@ -7,12 +7,18 @@ import { cssVar, useThemeTick } from '@/lib/chartTheme';
 import { fyLabel } from '@/lib/format';
 import {
   annualLines,
+  clampLabel,
+  displayName,
+  elideSharedPrefix,
   periodKindsIn,
   periodLines,
+  quarterlyOnlyStandard,
   seriesIn,
   serviceDiscoms,
   sortSeries,
   standardIn,
+  standardIsComparable,
+  wordedStandard,
   type ServiceLine,
   type ServiceSeries,
 } from '@/lib/service';
@@ -48,6 +54,16 @@ export default function ServiceLens({ data, state }: { data: ServiceData; state:
   const [offDiscoms, setOffDiscoms] = useState<string[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
+  // Dropdown labels: the clause citation dropped, the run of words every option in the group
+  // shares elided, and the rest clamped — the names run to 245 characters and were being cut
+  // off mid-word, losing the part that tells two options apart (user, 11 Dec 2026). No wording
+  // is rewritten; the card heading below still shows the name in full.
+  const optionLabels = useMemo(() => {
+    const full = inGroup.map((s) => displayName(s.name) + (s.subType ? ` — ${s.subType}` : ''));
+    const elided = elideSharedPrefix(full);
+    return inGroup.map((s, i) => ({ key: s.key, label: clampLabel(elided[i]) }));
+  }, [inGroup]);
+
   function pickGroup(next: string) {
     setGroup(next);
     const first = allSeries.find((s) => s.group === next);
@@ -67,6 +83,51 @@ export default function ServiceLens({ data, state }: { data: ServiceData; state:
     [...lines].reverse().flatMap((l) => l.points.filter(Boolean)).slice(-1)[0]?.row ||
     series.rows[0] ||
     null;
+
+  // What the regulation sets, and whether it can honestly be drawn on this chart.
+  //
+  // Three cases the page used to collapse into the single, often wrong, "No standard
+  // specified" (user, 11 Dec 2026):
+  //  1. a numeric standard in the figures' own unit  -> drawn as the dotted line
+  //  2. a numeric standard on a different basis       -> named in a note, never drawn
+  //  3. no number, but a standard set in words        -> said so, rather than "none"
+  //  4. a number set per quarter and none for the year-> pointed at the quarterly strip
+  const comparable = standardIsComparable(series);
+  const drawStandard = series.standard != null && comparable;
+  const quarterOnly = quarterlyOnlyStandard(series);
+  const worded = wordedStandard(series);
+  const pct = series.standardUnit?.trim().startsWith('%') ? '%' : '';
+
+  const standardLabel =
+    series.standard != null
+      ? `Standard: ${series.standard}${pct}`
+      : quarterOnly != null
+        ? `Standard set per quarter, not for the year`
+        : worded
+          ? `Standard set in words, with no numeric benchmark`
+          : 'No standard specified';
+
+  // The unit phrase already opens with "%" ("% of meters in service that are defective"), so
+  // the number is joined straight onto it rather than carrying its own "%" as well.
+  const standardPhrase =
+    series.standardUnit == null
+      ? `${series.standard}${pct}`
+      : series.standardUnit.trim().startsWith('%')
+        ? `${series.standard}${series.standardUnit.trim()}`
+        : `${series.standard}${pct} ${series.standardUnit.trim()}`;
+
+  const standardNote =
+    series.standard != null && !comparable
+      ? series.standardUnit && series.unit
+        ? `The standard is ${standardPhrase} — a different measure from the figures above (${series.unit}), so it is not drawn on the chart.`
+        : series.standardUnit
+          ? `The standard is ${standardPhrase}. The figures above are not recorded in that unit, so it is not drawn on the chart.`
+          : `The standard is ${standardPhrase}, on a basis that is not stated, so it is not drawn on the chart.`
+      : quarterOnly != null
+        ? `The regulation sets ${quarterOnly}% for each quarter and no level for the full year, so the annual chart carries no standard line and no verdict. The quarterly figures below are judged against it.`
+        : series.standard == null && worded
+          ? `The regulation sets a standard for this indicator in words, but no numeric benchmark for this sub-type, so no verdict is shown.`
+          : null;
 
   return (
     <div className="asp asp--service">
@@ -93,11 +154,9 @@ export default function ServiceLens({ data, state }: { data: ServiceData; state:
             setSelectedId(null);
           }}
         >
-          {inGroup.map((s) => (
-            <option key={s.key} value={s.key}>
-              {s.name}
-              {s.subType ? ` — ${s.subType}` : ''}
-              {s.yearsWithFigures.length ? '' : ' — no figures reported'}
+          {optionLabels.map(({ key, label }) => (
+            <option key={key} value={key}>
+              {label}
             </option>
           ))}
         </select>
@@ -106,33 +165,35 @@ export default function ServiceLens({ data, state }: { data: ServiceData; state:
       <div className="asp-body">
         <section className="asp-chartcard">
           <header className="asp-chartcard-head">
-            <h3>{series.name}</h3>
+            <h3>{displayName(series.name)}</h3>
             {series.subType && <p className="asp-subtype">{series.subType}</p>}
             <p className="asp-axis">
               {series.unit ?? 'Unit not specified'}
-              {series.standard != null ? ` · Standard: ${series.standard}${series.standardUnit?.trim().startsWith('%') ? '%' : ''}` : ' · No standard specified'}
+              {standardLabel && ` · ${standardLabel}`}
             </p>
           </header>
 
-          {lines.length === 0 ? (
-            <p className="asp-nochart">No figures reported for this indicator. The standard it is held to is shown alongside.</p>
-          ) : (
-            <TrendChart
-              key={`${series.key}-${tick}`}
-              labels={years.map(fyLabel)}
-              lines={lines}
-              standard={series.standard}
-              unit={series.unit}
-              selectedId={selected?.id ?? null}
-              onSelect={setSelectedId}
-            />
-          )}
+          {/* The chart is drawn even with nothing reported, so the standard the licensee is
+              held to is still visible against an empty year axis (user, 11 Dec 2026). */}
+          <TrendChart
+            key={`${series.key}-${tick}`}
+            labels={years.map(fyLabel)}
+            lines={lines}
+            standard={drawStandard ? series.standard : null}
+            hasVerdicts={series.standard != null}
+            unit={series.unit}
+            selectedId={selected?.id ?? null}
+            onSelect={setSelectedId}
+          />
+
+          {standardNote && <p className="asp-standard-note">{standardNote}</p>}
 
           <Legend
             discoms={discomsAll.filter((d) => series.discoms.includes(d.code))}
             off={offDiscoms}
             onToggle={(code) => setOffDiscoms((p) => (p.includes(code) ? p.filter((c) => c !== code) : [...p, code]))}
-            hasStandard={series.standard != null}
+            hasVerdicts={series.standard != null}
+            lineDrawn={drawStandard}
           />
 
           <FinerPeriods series={series} discoms={discoms} selectedId={selected?.id ?? null} onSelect={setSelectedId} />
@@ -188,13 +249,18 @@ function TrendChart({
   labels,
   lines,
   standard,
+  hasVerdicts,
   unit,
   selectedId,
   onSelect,
 }: {
   labels: string[];
   lines: ServiceLine[];
+  /** the standard to draw, or null when there is none to draw on this chart */
   standard: number | null;
+  /** whether the sheet judged this series — point fill follows the sheet's own verdict even
+   * when the standard itself is on a different basis and so is not drawn */
+  hasVerdicts: boolean;
   unit: string | null;
   selectedId: string | null;
   onSelect: (id: string) => void;
@@ -203,7 +269,7 @@ function TrendChart({
   const tooltipBg = cssVar('--chart-tooltip-bg', '#1c2127');
   const benchColor = cssVar('--chart-benchmark', 'rgba(17,17,17,0.72)');
   const isPct = !!unit && unit.trim().startsWith('%');
-  const hasStandard = standard != null;
+  const hasStandard = hasVerdicts;
 
   return (
     <div className="asp-chart">
@@ -226,7 +292,7 @@ function TrendChart({
             })),
             // the standard, where the regulation sets a number: one dotted line across every
             // year, never a per-point value and never drawn when there is no number
-            ...(hasStandard
+            ...(standard != null
               ? [
                   {
                     label: 'Standard',
@@ -297,12 +363,16 @@ function Legend({
   discoms,
   off,
   onToggle,
-  hasStandard,
+  hasVerdicts,
+  lineDrawn,
 }: {
   discoms: { code: string; color: string }[];
   off: string[];
   onToggle: (code: string) => void;
-  hasStandard: boolean;
+  /** the sheet gives a Met/Not met verdict for this series */
+  hasVerdicts: boolean;
+  /** the standard is drawn as a line (it is in the figures' own unit) */
+  lineDrawn: boolean;
 }) {
   return (
     <div className="asp-legend">
@@ -315,12 +385,15 @@ function Legend({
         ))}
       </div>
       <p className="asp-legend-note">
-        {hasStandard ? (
+        {hasVerdicts ? (
           <>
-            <i className="asp-dot asp-dot--met" /> Standard met · <i className="asp-dot asp-dot--miss" /> not met · dotted line: the standard
+            <i className="asp-dot asp-dot--met" /> Standard met · <i className="asp-dot asp-dot--miss" /> not met
+            {lineDrawn ? ' · dotted line: the standard' : ''}
           </>
         ) : (
-          <>No standard is specified for this indicator, so no verdict is shown.</>
+          // why there is no verdict is stated once, in the note above the legend, rather
+          // than asserted here as "no standard is specified" — which was often untrue
+          <>No verdict is shown for this indicator.</>
         )}
       </p>
     </div>

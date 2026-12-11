@@ -9,7 +9,7 @@ import { useData } from '@/lib/DataContext';
 import { CATEGORICAL } from '@/lib/colors';
 import { cssVar, useThemeTick } from '@/lib/chartTheme';
 import { fyLabel } from '@/lib/format';
-import { seriesIn, seriesStrength, type ServiceSeries } from '@/lib/service';
+import { seriesIn, seriesStrength, type ServiceSeries, displayName } from '@/lib/service';
 import { STAGE_LABEL, STAGE_ORDER, stageTally } from '@/lib/supply';
 import type { ServiceRow, SupplyData } from '@/lib/types';
 
@@ -313,7 +313,7 @@ function CompareChart({ labels, lines, standards, unit }: { labels: string[]; li
                 afterLabel: (c) => {
                   const row = lines[c.datasetIndex]?.points[c.dataIndex];
                   if (!row) return '';
-                  return [row.indicator_name_as_in_file, row.sub_type ?? '', lines[c.datasetIndex].standard != null ? `Standard met: ${row.standard_met ?? 'N/A'}` : 'No standard specified'].filter(Boolean);
+                  return [displayName(row.indicator_name_as_in_file), row.sub_type ?? '', lines[c.datasetIndex].standard != null ? `Standard met: ${row.standard_met ?? 'N/A'}` : 'No standard specified'].filter(Boolean);
                 },
               },
             },

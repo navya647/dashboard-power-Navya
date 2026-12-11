@@ -214,3 +214,89 @@ export function serviceHasRows(data: ServiceData | null, state: string): boolean
 export function serviceHasFigures(data: ServiceData | null, state: string): boolean {
   return !!data && data.rows.some((r) => r.state === state && r.value != null);
 }
+
+// ---------------------------------------------------------------------------
+// Display helpers (user feedback, 11 Dec 2026). None of these change a stored
+// value — they only decide what is shown and whether a line may be drawn.
+// ---------------------------------------------------------------------------
+
+/** Regulation clause markers some names are prefixed with: "C(i) Meters: …",
+ * "F(IV) Service connections: …", "E(ii) Bills: …". A citation is not part of the
+ * indicator's name, so it is dropped from every label. 17 of the 118 names carry one.
+ * The sheet's own text is untouched — `indicator_name_as_in_file` still holds it, and
+ * the record panel still prints it verbatim. */
+const CLAUSE_PREFIX = /^\s*[A-Za-z]{1,3}\s*\(\s*[ivxlcIVXLC\d]+\s*\)\s*[:.\-\u2013]?\s*/;
+
+export function displayName(name: string): string {
+  return name.replace(CLAUSE_PREFIX, '').trim() || name.trim();
+}
+
+/** Names run to 245 characters and were being cut off mid-word in the dropdown. What
+ * distinguishes one option from its siblings sits in the MIDDLE ("…where the release of
+ * supply **is feasible from existing network** / **requires network expansion**"), so a
+ * plain truncation removes exactly the part that matters. These elide the run of words the
+ * options all share instead, then clamp what is left. */
+export function elideSharedPrefix(labels: string[]): string[] {
+  if (labels.length < 2) return labels;
+  const shortest = Math.min(...labels.map((l) => l.length));
+  let p = 0;
+  while (p < shortest && labels.every((l) => l[p] === labels[0][p])) p++;
+  while (p > 0 && !/\s/.test(labels[0][p - 1])) p--; // back off to a word boundary
+  if (p < 24) return labels; // too little in common for eliding to help
+  return labels.map((l) => '\u2026 ' + l.slice(p).trimStart());
+}
+
+const MAX_LABEL = 96;
+
+export function clampLabel(label: string): string {
+  return label.length <= MAX_LABEL ? label : label.slice(0, MAX_LABEL - 1).trimEnd() + '\u2026';
+}
+
+/** Two unit phrases describe the same measure. The sheet writes the standard's unit and the
+ * reported figure's unit separately and they differ in wording even when they agree
+ * ("% of cases within the time limit" / "% of cases within time limit"), so they are compared
+ * with articles, bracketed asides and punctuation removed. */
+const normUnit = (u: string | null | undefined): string =>
+  (u ?? '')
+    .toLowerCase()
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/\b(the|a|an|of|in|that|are|is|be)\b/g, ' ')
+    .replace(/[^a-z%]+/g, ' ')
+    .trim();
+
+/** Whether the standard may be drawn as a line on the figures' own chart.
+ *
+ * It may not when the two are measured on different bases — a "max 3% of meters in service
+ * are defective" ceiling against figures that are "% of cases handled within the time limit"
+ * puts a line at 3 under points at ~100 and reads as a failure when it is simply a different
+ * quantity. Those are shown as a note instead (user, 11 Dec 2026). With no figures at all
+ * there is nothing to contradict, so the standard is drawn on its own. */
+export function standardIsComparable(series: ServiceSeries): boolean {
+  if (series.standard == null) return false;
+  // Nothing is plotted, so the standard stands on its own and can contradict nothing.
+  if (!series.yearsWithFigures.length) return true;
+  // With figures on the chart, draw the line only where both units are known AND describe the
+  // same measure. An unknown unit is not treated as a match: Andhra Pradesh's defective-meter
+  // series plots shares near 100 with its unit column blank, against a "max 3% of meters in
+  // service" ceiling — assuming agreement there puts a line at 3 under points at ~100.
+  if (!series.unit || !series.standardUnit) return false;
+  return normUnit(series.standardUnit) === normUnit(series.unit);
+}
+
+/** The standard as the regulation words it, for series whose standard is set in prose with no
+ * number attached to this sub-type. Lets the page say "a standard is set, but no numeric
+ * benchmark for this sub-type" rather than the flatly wrong "No standard specified". */
+export function wordedStandard(series: ServiceSeries): string | null {
+  for (const r of series.rows) {
+    const s = r.standard_in_regulation;
+    if (s && s.trim() && s.trim().toUpperCase() !== 'N/A') return s.trim();
+  }
+  return null;
+}
+
+/** A standard set per quarter with none set for the year. 15 Rajasthan series are like this:
+ * the annual chart correctly draws no line, but saying "no standard is specified" alongside a
+ * quarterly strip headed "Standard: 90%" reads as a contradiction. */
+export function quarterlyOnlyStandard(series: ServiceSeries): number | null {
+  return series.standard == null ? standardIn(series, 'Q') : null;
+}
