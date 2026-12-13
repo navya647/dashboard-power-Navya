@@ -283,6 +283,20 @@ export function standardIsComparable(series: ServiceSeries): boolean {
   return normUnit(series.standardUnit) === normUnit(series.unit);
 }
 
+/** The same test for the standard set per quarter or per month, read from those rows alone (a
+ * standard only ever judges its own period): drawn as a line on one year's quarterly chart only
+ * when it is a single number in the same unit as that year's quarterly figures. */
+export function periodStandardIsComparable(series: ServiceSeries, year: string, kind: 'Q' | 'M'): boolean {
+  if (standardIn(series, kind) == null) return false;
+  const rows = series.rows.filter((r) => r.period_kind === kind);
+  const stdUnit = onlyOne(new Set(rows.map((r) => r.standard_standardised_unit).filter(Boolean) as string[]));
+  const figs = rows.filter((r) => r.financial_year === year && r.value != null);
+  if (!figs.length) return true;
+  const unit = onlyOne(new Set(figs.map((r) => r.reported_data_standardised_unit).filter(Boolean) as string[]));
+  if (!unit || !stdUnit) return false;
+  return normUnit(stdUnit) === normUnit(unit);
+}
+
 /** The standard as the regulation words it, for series whose standard is set in prose with no
  * number attached to this sub-type. Lets the page say "a standard is set, but no numeric
  * benchmark for this sub-type" rather than the flatly wrong "No standard specified". */

@@ -46,6 +46,11 @@
   box-shadow: inset 3px 0 0 var(--accent);
   background: var(--panel);
 }
+.asp-switch--state .asp-switch-btn.is-on {
+  /* on the state page the selected card carries no outline of its own (aria-current still marks it) */
+  border-color: var(--line);
+  box-shadow: none;
+}
 .asp-switch-btn:disabled {
   opacity: var(--disabled-opacity);
   cursor: not-allowed;
@@ -71,10 +76,12 @@
 }
 .asp-lede {
   margin: 8px 0 0;
-  max-width: 76ch;
   font-size: 0.86rem;
   line-height: 1.6;
   color: var(--muted);
+}
+.asp-lede-line {
+  display: block;
 }
 .asp-stats {
   display: flex;
@@ -167,20 +174,27 @@
 }
 
 .asp-body {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(300px, 360px);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
   gap: 14px;
   margin-top: 14px;
-  align-items: start;
 }
-@media (max-width: 1100px) {
-  .asp-body {
-    grid-template-columns: minmax(0, 1fr);
-  }
+.asp-body > .asp-chartcard {
+  flex: 999 1 560px;
+  min-width: 0;
+}
+.asp-body > .asp-record {
+  flex: 1 1 380px;
+  min-width: 0;
+}
+.asp-groups-icon {
+  flex: none;
 }
 
 .asp-chartcard,
-.asp-record {
+.asp-record,
+.asp-record-tabs {
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--panel);
@@ -285,32 +299,48 @@
   background: var(--critical);
 }
 
-/* quarters and months, under the annual chart and visibly apart from it */
-.asp-finer {
-  margin-top: 16px;
-  padding-top: 14px;
-  border-top: 1px solid var(--line);
-}
-.asp-finer-head {
+/* the bar above the chart that drills from the years into one year's quarters, and back */
+.asp-drill {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
+  align-items: center;
+  gap: 8px 12px;
+  margin-top: 12px;
 }
-.asp-finer-head h4 em {
-  font-style: normal;
-  font-weight: 400;
-  text-transform: none;
-  letter-spacing: 0;
+.asp-drill-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 4px 11px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
 }
-.asp-finer-head h4 {
-  margin: 0;
+.asp-drill-back:hover {
+  background: var(--mv-hover);
+}
+.asp-drill-title {
   font-size: 0.78rem;
   font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--muted);
+}
+.asp-drill-title--hint {
+  font-weight: 400;
+  letter-spacing: 0.01em;
+  text-transform: none;
+  font-size: 0.72rem;
+}
+.asp-drill-years {
+  margin-left: auto;
+  flex-wrap: wrap;
 }
 .asp-years {
   display: flex;
@@ -330,62 +360,16 @@
   border-color: var(--accent);
   color: #fff;
 }
-.asp-finer-note {
-  margin: 7px 0 10px;
-  font-size: 0.7rem;
-  color: var(--muted);
-  max-width: 72ch;
-}
-.asp-strip + .asp-strip {
-  margin-top: 10px;
-}
-.asp-strip-grid {
-  display: grid;
-  gap: 3px;
+/* a year with no quarters: the message takes the chart's own place and height */
+.asp-chart--empty {
+  display: flex;
   align-items: center;
-}
-.asp-strip-col {
-  font-size: 0.66rem;
-  font-weight: 600;
-  text-align: center;
-  color: var(--muted);
-}
-.asp-strip-name {
-  font-size: 0.72rem;
-  font-weight: 700;
-}
-.asp-cell {
-  padding: 5px 2px;
-  border: 1px solid var(--line);
+  justify-content: center;
+  margin-bottom: 0;
+  border: 1px dashed var(--line);
   border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--ink);
-  font-family: inherit;
-  font-size: 0.7rem;
-  font-variant-numeric: tabular-nums;
-  text-align: center;
-  cursor: pointer;
-}
-.asp-cell.is-met {
-  background: var(--good-soft);
-  border-color: var(--good);
-  color: var(--good-deep);
-}
-.asp-cell.is-miss {
-  background: var(--critical-soft);
-  border-color: var(--critical);
-  color: var(--critical-deep);
-}
-.asp-cell.is-on {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
-}
-.asp-cell.is-empty {
+  font-size: 0.82rem;
   color: var(--muted);
-  border-style: dashed;
-  text-align: center;
-  font-size: 0.7rem;
-  padding: 5px 2px;
 }
 
 /* ── supply: chain bar, matrices, stage key ─────────────────────────────────────────────── */
@@ -647,6 +631,141 @@
   background: var(--control-track, var(--mv-active));
   color: var(--muted);
 }
+.asp-verdict-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+.asp-verdict-line .asp-verdict {
+  margin: 0;
+}
+.asp-verdict-label {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+/* the side panel's two-figure summary: what was reported, and what the standard requires */
+.asp-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 32px;
+  margin: 0;
+}
+.asp-summary > div {
+  min-width: 0;
+}
+.asp-summary dt {
+  font-size: 0.66rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+.asp-summary dd {
+  margin: 2px 0 0;
+  font-size: 0.78rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+/* the two call-outs under the summary: why no comparison is possible (teal), and a note about
+   the figures themselves (yellow) */
+.asp-callout {
+  border-radius: 8px;
+}
+.asp-callout-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+.asp-callout-head svg {
+  flex: none;
+}
+.asp-callout-body {
+  margin: 6px 0 0;
+  font-size: 0.78rem;
+  line-height: 1.55;
+}
+.asp-callout--why {
+  margin-top: 14px;
+  padding: 12px 16px;
+  background: rgba(38, 166, 154, 0.1);
+  border: 1px solid rgba(0, 121, 107, 0.5);
+}
+.asp-callout--why .asp-callout-head {
+  color: #00695c;
+}
+.asp-callout--why .asp-callout-body {
+  color: var(--ink);
+}
+.asp-callout--note {
+  margin-top: 12px;
+  padding: 14px 16px;
+  background: rgba(237, 161, 0, 0.12);
+  border: 1px solid rgba(176, 112, 0, 0.5);
+}
+.asp-callout--note .asp-callout-head {
+  color: #845400;
+}
+.asp-callout--note .asp-callout-body {
+  color: var(--muted);
+}
+:root[data-theme='dark'] .asp-callout--why {
+  background: rgba(38, 166, 154, 0.14);
+  border-color: rgba(38, 166, 154, 0.6);
+}
+:root[data-theme='dark'] .asp-callout--why .asp-callout-head {
+  color: #5fd3c6;
+}
+:root[data-theme='dark'] .asp-callout--note {
+  background: rgba(237, 161, 0, 0.12);
+  border-color: rgba(237, 161, 0, 0.55);
+}
+:root[data-theme='dark'] .asp-callout--note .asp-callout-head {
+  color: #f5c04a;
+}
+
+/* the full-width card under the chart and side panel: About this indicator / The standard */
+.asp-record-tabs {
+  flex: 1 1 100%;
+  min-width: 0;
+  padding-top: 4px;
+}
+.asp-tablist {
+  display: flex;
+  gap: 24px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid var(--line);
+}
+.asp-tab {
+  min-height: 44px;
+  padding: 12px 2px 10px;
+  margin-bottom: -1px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  font-family: var(--font-sans);
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: color-mix(in srgb, var(--muted) 72%, transparent);
+  cursor: pointer;
+}
+.asp-tab.is-on {
+  color: var(--ink);
+  border-bottom-color: var(--accent);
+}
+.asp-tab:focus-visible,
+.asp-tabpanel:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 .asp-record-close {
   position: absolute;
   top: 12px;

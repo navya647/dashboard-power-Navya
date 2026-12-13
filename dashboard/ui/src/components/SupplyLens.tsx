@@ -48,7 +48,11 @@ export default function SupplyLens({ data, state }: { data: SupplyData; state: s
     <div className="asp asp--supply">
       <AspectHead
         title="Quality and Reliability of Supply"
-        lede="How often supply is interrupted, for how long, and whether voltage and hours of supply hold up. These indicators are not charted, because for most licensees and years there is no figure that can be measured against a standard — either the indicator is not in the state’s regulation, nothing was reported against it, or the regulation sets no numerical benchmark. Each square below shows where that indicator stands, year by year."
+        lede={[
+          'How often supply is interrupted, for how long, and whether voltage and hours of supply hold up.',
+          'These indicators are not charted, because for most licensees and years there is no figure that can be measured against a standard — either the indicator is not in the state’s regulation, nothing was reported against it, or the regulation sets no numerical benchmark.',
+          'Each square below shows where that indicator stands, year by year.',
+        ]}
         stats={[
           { n: tally.not_applicable, of: rows.length, label: 'not in the state’s regulation' },
           { n: tally.not_reported, of: rows.length, label: 'in the regulation, nothing reported' },

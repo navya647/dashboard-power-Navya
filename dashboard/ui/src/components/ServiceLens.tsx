@@ -1,7 +1,7 @@
 'use client';
 
 import '@/lib/chartSetup';
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { Line } from 'react-chartjs-2';
 import { cssVar, useThemeTick } from '@/lib/chartTheme';
 import { fyLabel } from '@/lib/format';
@@ -12,6 +12,7 @@ import {
   elideSharedPrefix,
   periodKindsIn,
   periodLines,
+  periodStandardIsComparable,
   quarterlyOnlyStandard,
   seriesIn,
   serviceDiscoms,
@@ -20,7 +21,6 @@ import {
   standardIsComparable,
   wordedStandard,
   type ServiceLine,
-  type ServiceSeries,
 } from '@/lib/service';
 import type { ServiceData, ServiceRow } from '@/lib/types';
 
@@ -53,6 +53,10 @@ export default function ServiceLens({ data, state }: { data: ServiceData; state:
 
   const [offDiscoms, setOffDiscoms] = useState<string[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  // The chart drills from the years into one year's quarters (or months) and back. null is the
+  // yearly view; a year is that year's finer periods, never added into or mixed with the FY line.
+  const [drillYear, setDrillYear] = useState<string | null>(null);
+  const [drillKind, setDrillKind] = useState<'Q' | 'M'>('Q');
 
   // Dropdown labels: the clause citation dropped, the run of words every option in the group
   // shares elided, and the rest clamped — the names run to 245 characters and were being cut
@@ -69,6 +73,7 @@ export default function ServiceLens({ data, state }: { data: ServiceData; state:
     const first = allSeries.find((s) => s.group === next);
     setSeriesKey(first?.key ?? '');
     setSelectedId(null);
+    setDrillYear(null);
   }
 
   if (!series) return <p className="detail-placeholder">No service standards are listed for this state.</p>;
@@ -124,21 +129,59 @@ export default function ServiceLens({ data, state }: { data: ServiceData; state:
           ? `The standard is ${standardPhrase}. The figures above are not recorded in that unit, so it is not drawn on the chart.`
           : `The standard is ${standardPhrase}, on a basis that is not stated, so it is not drawn on the chart.`
       : quarterOnly != null
-        ? `The regulation sets ${quarterOnly}% for each quarter and no level for the full year, so the annual chart carries no standard line and no verdict. The quarterly figures below are judged against it.`
+        ? `The regulation sets ${quarterOnly}% for each quarter and no level for the full year, so the annual chart carries no standard line and no verdict. Select a year to see its quarterly figures, which are judged against it.`
         : series.standard == null && worded
           ? `The regulation sets a standard for this indicator in words, but no numeric benchmark for this sub-type, so no verdict is shown.`
           : null;
+
+  // ── the drilled-in view: one year, by quarter or by month ──
+  const drillKinds = drillYear ? periodKindsIn(series, drillYear) : [];
+  const kind: 'Q' | 'M' | null = drillKinds.includes(drillKind) ? drillKind : (drillKinds[0] ?? null);
+  const finer = drillYear && kind ? periodLines(series, drillYear, kind, discoms) : null;
+  const periodStandard = kind ? standardIn(series, kind) : null;
+  const drawPeriodStandard = !!drillYear && !!kind && periodStandardIsComparable(series, drillYear, kind);
+  const kindWord = kind === 'M' ? 'month' : 'quarter';
+  const hasFinerAnywhere = series.rows.some((r) => r.period_kind !== 'FY');
+
+  const axisLabel = !drillYear
+    ? standardLabel
+    : !kind
+      ? null
+      : periodStandard != null
+        ? `Standard: ${periodStandard}${series.unit?.trim().startsWith('%') ? '%' : ''} each ${kindWord}`
+        : `No standard set per ${kindWord}`;
+
+  const drillNote = !drillYear || !kind
+    ? null
+    : periodStandard == null
+      ? `No standard is set for a single ${kindWord}, so the ${kindWord}s carry no verdict.`
+      : !drawPeriodStandard
+        ? `The standard set for each ${kindWord} (${periodStandard}) is not in the same unit as these figures, so it is not drawn on the chart.`
+        : null;
+
+  // a click on a year's point opens that year's record and drills into its quarters; a click
+  // on a quarter's point opens that quarter's record
+  function pickPoint(id: string) {
+    setSelectedId(id);
+    if (drillYear) return;
+    const row = series.rows.find((r) => r.id === id);
+    if (row && row.period_kind === 'FY') setDrillYear(row.financial_year);
+  }
 
   return (
     <div className="asp asp--service">
       <AspectHead
         title="Quality of Service"
-        lede="The services a consumer deals with directly: getting a new connection, metering, billing and changing the name on an account. Each standard sets a time limit, and the figures show the share of cases handled within it."
+        lede={[
+          'The services a consumer deals with directly: getting a new connection, metering, billing and changing the name on an account.',
+          'Each standard sets a time limit, and the figures show the share of cases handled within it.',
+        ]}
       />
 
       <div className="asp-groups" role="tablist" aria-label="Indicator group">
         {groups.map((g) => (
           <button key={g} type="button" role="tab" aria-selected={g === group} className={g === group ? 'is-on' : ''} onClick={() => pickGroup(g)}>
+            <GroupIcon group={g} />
             {g}
           </button>
         ))}
@@ -152,6 +195,7 @@ export default function ServiceLens({ data, state }: { data: ServiceData; state:
           onChange={(e) => {
             setSeriesKey(e.target.value);
             setSelectedId(null);
+            setDrillYear(null);
           }}
         >
           {optionLabels.map(({ key, label }) => (
@@ -169,39 +213,100 @@ export default function ServiceLens({ data, state }: { data: ServiceData; state:
             {series.subType && <p className="asp-subtype">{series.subType}</p>}
             <p className="asp-axis">
               {series.unit ?? 'Unit not specified'}
-              {standardLabel && ` · ${standardLabel}`}
+              {axisLabel && ` · ${axisLabel}`}
             </p>
           </header>
 
-          {/* The chart is drawn even with nothing reported, so the standard the licensee is
-              held to is still visible against an empty year axis (user, 11 Dec 2026). */}
-          <TrendChart
-            key={`${series.key}-${tick}`}
-            labels={years.map(fyLabel)}
-            lines={lines}
-            standard={drawStandard ? series.standard : null}
-            hasVerdicts={series.standard != null}
-            unit={series.unit}
-            selectedId={selected?.id ?? null}
-            onSelect={setSelectedId}
+          <DrillBar
+            years={years}
+            drillYear={drillYear}
+            kinds={drillKinds}
+            kind={kind}
+            showYearly={hasFinerAnywhere}
+            onYear={setDrillYear}
+            onKind={setDrillKind}
           />
 
-          {standardNote && <p className="asp-standard-note">{standardNote}</p>}
+          {!drillYear ? (
+            // The chart is drawn even with nothing reported, so the standard the licensee is
+            // held to is still visible against an empty year axis (user, 11 Dec 2026).
+            <TrendChart
+              key={`${series.key}-FY-${tick}`}
+              labels={years.map(fyLabel)}
+              lines={lines}
+              standard={drawStandard ? series.standard : null}
+              hasVerdicts={series.standard != null}
+              unit={series.unit}
+              selectedId={selected?.id ?? null}
+              onSelect={pickPoint}
+            />
+          ) : finer && finer.lines.length > 0 ? (
+            <TrendChart
+              key={`${series.key}-${drillYear}-${kind}-${tick}`}
+              labels={finer.periods}
+              lines={finer.lines}
+              standard={drawPeriodStandard ? periodStandard : null}
+              hasVerdicts={periodStandard != null}
+              unit={series.unit}
+              selectedId={selected?.id ?? null}
+              onSelect={pickPoint}
+            />
+          ) : (
+            <p className="asp-chart asp-chart--empty">No quarterly data available for {fyLabel(drillYear)}.</p>
+          )}
+
+          {!drillYear ? standardNote && <p className="asp-standard-note">{standardNote}</p> : drillNote && finer?.lines.length ? <p className="asp-standard-note">{drillNote}</p> : null}
 
           <Legend
             discoms={discomsAll.filter((d) => series.discoms.includes(d.code))}
             off={offDiscoms}
             onToggle={(code) => setOffDiscoms((p) => (p.includes(code) ? p.filter((c) => c !== code) : [...p, code]))}
-            hasVerdicts={series.standard != null}
-            lineDrawn={drawStandard}
+            hasVerdicts={drillYear ? periodStandard != null : series.standard != null}
+            lineDrawn={drillYear ? drawPeriodStandard : drawStandard}
           />
-
-          <FinerPeriods series={series} discoms={discoms} selectedId={selected?.id ?? null} onSelect={setSelectedId} />
         </section>
 
-        <ServiceRecord row={selected} />
+        <ServiceRecord row={selected} color={discomsAll.find((d) => d.code === selected?.discom)?.color ?? null} />
+
+        {selected && <ServiceRecordTabs row={selected} />}
       </div>
     </div>
+  );
+}
+
+/** The four service groups' pill icons, keyed on the sheet's own group names. A group with no
+ * icon here simply shows its label alone. */
+const GROUP_ICON: Record<string, ReactNode> = {
+  'Release of new connection': <path d="M9 2v5M15 2v5M6 7h12v4a6 6 0 0 1-12 0zM12 17v5" />,
+  Metering: (
+    <>
+      <path d="M4 17a8 8 0 1 1 16 0" />
+      <path d="M12 17l4-5" />
+      <circle cx="12" cy="17" r="1" />
+    </>
+  ),
+  'Billing complaints': (
+    <>
+      <path d="M6 2h12v20l-3-2-3 2-3-2-3 2z" />
+      <path d="M9 7h6M9 11h6M9 15h4" />
+    </>
+  ),
+  'Change of name': (
+    <>
+      <rect x="3" y="5" width="18" height="14" rx="2" />
+      <circle cx="9" cy="11" r="2" />
+      <path d="M6 16c.6-1.4 1.7-2 3-2s2.4.6 3 2M14 10h4M14 14h3" />
+    </>
+  ),
+};
+
+function GroupIcon({ group }: { group: string }) {
+  const icon = GROUP_ICON[group];
+  if (!icon) return null;
+  return (
+    <svg className="asp-groups-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      {icon}
+    </svg>
   );
 }
 
@@ -214,13 +319,20 @@ export function AspectHead({
   stats,
 }: {
   title: string;
-  lede: string;
+  /** one string per sentence; each starts on its own line */
+  lede: string[];
   stats?: { n: number; of?: number; label: string }[];
 }) {
   return (
     <header className="asp-head">
       <h2>{title}</h2>
-      <p className="asp-lede">{lede}</p>
+      <p className="asp-lede">
+        {lede.map((s, i) => (
+          <span key={i} className="asp-lede-line">
+            {s}
+          </span>
+        ))}
+      </p>
       {stats && stats.length > 0 && (
         <ul className="asp-stats">
           {stats.map((s) => (
@@ -400,102 +512,62 @@ function Legend({
   );
 }
 
-const PERIOD_HEADING: Record<'Q' | 'M', string> = { Q: 'Reported by quarter', M: 'Reported by month' };
-
-/** The quarters or months the licensee reported separately, shown as reported and kept apart
- * from the annual figure above (never added into it). */
-function FinerPeriods({
-  series,
-  discoms,
-  selectedId,
-  onSelect,
+/** The bar above the chart that moves between the yearly view and one year's quarters. In the
+ * yearly view it lists the years (a click on a year's point does the same); drilled in, it
+ * offers the way back, the other years, and quarter/month where a year reports both. */
+function DrillBar({
+  years,
+  drillYear,
+  kinds,
+  kind,
+  showYearly,
+  onYear,
+  onKind,
 }: {
-  series: ServiceSeries;
-  discoms: { code: string; color: string }[];
-  selectedId: string | null;
-  onSelect: (id: string) => void;
+  years: string[];
+  drillYear: string | null;
+  kinds: ('Q' | 'M')[];
+  kind: 'Q' | 'M' | null;
+  /** whether the series has any finer periods at all; with none, the yearly view shows no bar */
+  showYearly: boolean;
+  onYear: (y: string | null) => void;
+  onKind: (k: 'Q' | 'M') => void;
 }) {
-  const yearsWithExtra = series.years.filter((y) => periodKindsIn(series, y).length > 0);
-  const [year, setYear] = useState<string>(yearsWithExtra[yearsWithExtra.length - 1] ?? '');
-  if (!yearsWithExtra.length) return null;
-  const activeYear = yearsWithExtra.includes(year) ? year : yearsWithExtra[yearsWithExtra.length - 1];
-  const kinds = periodKindsIn(series, activeYear);
-
+  if (!drillYear && !showYearly) return null;
   return (
-    <div className="asp-finer">
-      <div className="asp-finer-head">
-        <h4>
-          {kinds.map((k) => PERIOD_HEADING[k]).join(' and ')}
-          {kinds.length === 1 && standardIn(series, kinds[0]) != null && <em> · Standard: {standardIn(series, kinds[0])}%</em>}
-        </h4>
-        <div className="asp-years">
-          {yearsWithExtra.map((y) => (
-            <button key={y} type="button" className={y === activeYear ? 'is-on' : ''} onClick={() => setYear(y)}>
-              {fyLabel(y)}
-            </button>
-          ))}
-        </div>
-      </div>
-      {kinds.map((kind) => {
-        const { periods, lines } = periodLines(series, activeYear, kind, discoms);
-        if (!lines.length) return null;
-        // a quarter is judged against the level set for a quarter, never the year's
-        const periodStandard = standardIn(series, kind);
-        return (
-          <div key={kind} className="asp-strip">
-            <div className="asp-strip-grid" style={{ gridTemplateColumns: `90px repeat(${periods.length}, minmax(0, 1fr))` }}>
-              <span />
-              {periods.map((p) => (
-                <span key={p} className="asp-strip-col">
-                  {p}
-                </span>
-              ))}
-              {lines.map((l) => (
-                <Row key={l.discom} line={l} periods={periods} hasStandard={periodStandard != null} selectedId={selectedId} onSelect={onSelect} />
+    <div className="asp-drill">
+      {drillYear ? (
+        <>
+          <button type="button" className="asp-drill-back" onClick={() => onYear(null)}>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M19 12H5M12 19l-7-7 7-7" />
+            </svg>
+            Yearly view
+          </button>
+          <span className="asp-drill-title">
+            {fyLabel(drillYear)} by {kind === 'M' ? 'month' : 'quarter'}
+          </span>
+          {kinds.length > 1 && (
+            <div className="asp-years" role="group" aria-label="Period">
+              {kinds.map((k) => (
+                <button key={k} type="button" className={k === kind ? 'is-on' : ''} aria-pressed={k === kind} onClick={() => onKind(k)}>
+                  {k === 'Q' ? 'Quarters' : 'Months'}
+                </button>
               ))}
             </div>
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-
-function Row({
-  line,
-  periods,
-  hasStandard,
-  selectedId,
-  onSelect,
-}: {
-  line: ServiceLine;
-  periods: string[];
-  hasStandard: boolean;
-  selectedId: string | null;
-  onSelect: (id: string) => void;
-}) {
-  return (
-    <>
-      <span className="asp-strip-name" style={{ color: line.color }}>
-        {line.discom}
-      </span>
-      {periods.map((p, i) => {
-        const point = line.points[i];
-        if (!point) return <span key={p} className="asp-cell is-empty">N/A</span>;
-        const mod = !hasStandard ? '' : point.met === 'Yes' ? ' is-met' : point.met === 'No' ? ' is-miss' : '';
-        return (
-          <button
-            key={p}
-            type="button"
-            className={`asp-cell${mod}${point.row.id === selectedId ? ' is-on' : ''}`}
-            onClick={() => onSelect(point.row.id)}
-            title={`${line.discom} · ${point.period}: ${point.value}`}
-          >
-            {point.value}
+          )}
+        </>
+      ) : (
+        <span className="asp-drill-title asp-drill-title--hint">Select a year to see it by quarter</span>
+      )}
+      <div className="asp-years asp-drill-years" role="group" aria-label="Year">
+        {years.map((y) => (
+          <button key={y} type="button" className={y === drillYear ? 'is-on' : ''} aria-pressed={y === drillYear} onClick={() => onYear(y)}>
+            {fyLabel(y)}
           </button>
-        );
-      })}
-    </>
+        ))}
+      </div>
+    </div>
   );
 }
 
@@ -505,46 +577,139 @@ const show = (v: string | number | null | undefined) => (v === null || v === und
  * states them. Only the sheet's publishable columns appear: the working references it also
  * carries (clause and page numbers, document and file names, in-document locations,
  * standardisation and annualisation notes, review notes) are internal and stay off the page. */
-function ServiceRecord({ row }: { row: ServiceRow | null }) {
+function ServiceRecord({ row, color }: { row: ServiceRow | null; color: string | null }) {
   if (!row) return null;
   const met = row.standard_met;
   // the row's own standard, for the row's own period — not the series' or the year's
   const hasStandard = row.standard_value != null;
   const verdict = met === 'Yes' ? 'Standard met' : met === 'No' ? 'Standard not met' : 'No verdict';
   const verdictClass = met === 'Yes' ? 'is-met' : met === 'No' ? 'is-miss' : 'is-na';
+  const reason = row.no_comparison_reason?.trim();
+  const notes = row.notes?.trim();
+
+  // the same strings the record has always shown under "Share within the time limit" and
+  // "Required level", unchanged: no shorter form can be made from the sheet's own words
+  // without rewording them
+  const reported = row.reported_data_standardised != null ? `${row.reported_data_standardised} ${row.reported_data_standardised_unit ?? ''}`.trim() : null;
+  const required = row.standard_standardised_value != null ? `${row.standard_standardised_value} ${row.standard_standardised_unit ?? ''}`.trim() : null;
 
   return (
     <aside className="asp-record">
       <header>
-        <h3>
+        {/* the DISCOM's own series colour, from the same list the chart and legend draw with */}
+        <h3 style={color ? { color } : undefined}>
           {row.discom} · {fyLabel(row.financial_year)}
           {row.period !== 'FY' && <span className="asp-record-period">{row.period}</span>}
         </h3>
-        <p className={`asp-verdict ${verdictClass}`}>{hasStandard ? verdict : 'No standard specified'}</p>
+        <div className="asp-verdict-line">
+          <span className="asp-verdict-label">Standard met?</span>
+          <p className={`asp-verdict ${verdictClass}`}>{hasStandard ? verdict : 'No standard specified'}</p>
+        </div>
       </header>
 
-      <h4>Reported</h4>
-      <Field
-        label="Share within the time limit"
-        value={row.reported_data_standardised != null ? `${row.reported_data_standardised} ${row.reported_data_standardised_unit ?? ''}`.trim() : null}
-        strong
-      />
-      <Field
-        label="As reported"
-        value={row.reported_data_as_reported != null ? `${row.reported_data_as_reported} ${row.reported_data_as_reported_unit ?? ''}`.trim() : null}
-      />
+      <dl className="asp-summary">
+        <div>
+          <dt>Reported</dt>
+          <dd>{show(reported)}</dd>
+        </div>
+        <div>
+          <dt>Required</dt>
+          <dd>{show(required)}</dd>
+        </div>
+      </dl>
 
-      <h4>The standard</h4>
-      <Field label="As set out in the regulation" value={row.standard_in_regulation} />
-      <Field
-        label="Required level"
-        value={row.standard_standardised_value != null ? `${row.standard_standardised_value} ${row.standard_standardised_unit ?? ''}`.trim() : null}
-      />
+      {verdictClass === 'is-na' && reason && (
+        <div className="asp-callout asp-callout--why">
+          <p className="asp-callout-head">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="9" />
+              <path d="M5.6 5.6l12.8 12.8" />
+            </svg>
+            Why no comparison is possible
+          </p>
+          <p className="asp-callout-body">{reason}</p>
+        </div>
+      )}
 
-      <h4>About this indicator</h4>
-      <Field label="What it covers" value={row.indicator_definition} />
-      <Field label="Regulation in force" value={row.applicable_regulation} />
+      {notes && (
+        <div className="asp-callout asp-callout--note">
+          <p className="asp-callout-head">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="9" />
+              <path d="M12 8h.01M11 11.5h1v5" />
+            </svg>
+            Note
+          </p>
+          <p className="asp-callout-body">{notes}</p>
+        </div>
+      )}
     </aside>
+  );
+}
+
+const RECORD_TABS = [
+  { key: 'about', label: 'About this indicator' },
+  { key: 'standard', label: 'The standard' },
+] as const;
+type RecordTab = (typeof RECORD_TABS)[number]['key'];
+
+/** The full-width card under the chart: the indicator's definition and the standard as the
+ * regulation writes it, one tab at a time. */
+function ServiceRecordTabs({ row }: { row: ServiceRow }) {
+  const [tab, setTab] = useState<RecordTab>('about');
+  const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
+
+  function onKeyDown(e: KeyboardEvent<HTMLButtonElement>, i: number) {
+    const last = RECORD_TABS.length - 1;
+    const next = e.key === 'ArrowRight' ? (i === last ? 0 : i + 1) : e.key === 'ArrowLeft' ? (i === 0 ? last : i - 1) : e.key === 'Home' ? 0 : e.key === 'End' ? last : null;
+    if (next == null) return;
+    e.preventDefault();
+    setTab(RECORD_TABS[next].key);
+    tabRefs.current[next]?.focus();
+  }
+
+  return (
+    <section className="asp-record-tabs">
+      <div className="asp-tablist" role="tablist" aria-label="Indicator details">
+        {RECORD_TABS.map((t, i) => (
+          <button
+            key={t.key}
+            ref={(el) => {
+              tabRefs.current[i] = el;
+            }}
+            type="button"
+            role="tab"
+            id={`asp-tab-${t.key}`}
+            aria-selected={tab === t.key}
+            aria-controls={`asp-tabpanel-${t.key}`}
+            tabIndex={tab === t.key ? 0 : -1}
+            className={`asp-tab${tab === t.key ? ' is-on' : ''}`}
+            onClick={() => setTab(t.key)}
+            onKeyDown={(e) => onKeyDown(e, i)}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+      {RECORD_TABS.map((t) => (
+        <div key={t.key} role="tabpanel" id={`asp-tabpanel-${t.key}`} aria-labelledby={`asp-tab-${t.key}`} hidden={tab !== t.key} tabIndex={0} className="asp-tabpanel">
+          {t.key === 'about' ? (
+            <>
+              <Field label="What it covers" value={row.indicator_definition} />
+              <Field label="Regulation in force" value={row.applicable_regulation} />
+            </>
+          ) : (
+            <>
+              <Field label="As set out in the regulation" value={row.standard_in_regulation} />
+              <Field
+                label="Required level"
+                value={row.standard_standardised_value != null ? `${row.standard_standardised_value} ${row.standard_standardised_unit ?? ''}`.trim() : null}
+              />
+            </>
+          )}
+        </div>
+      ))}
+    </section>
   );
 }
 

@@ -134,7 +134,7 @@ export default function StateDetail({ name }: { name: string }) {
 
       {/* The two aspects. A switch rather than two tabs of one dataset: picking one changes
           what kind of statement the page can make, not just which rows it filters. */}
-      <nav className="asp-switch" aria-label="Aspect">
+      <nav className="asp-switch asp-switch--state" aria-label="Aspect">
         {(['service', 'supply'] as const).map((key) => {
           const on = key === shown;
           const has = available.includes(key);
@@ -145,7 +145,7 @@ export default function StateDetail({ name }: { name: string }) {
                 {!has
                   ? 'Not covered for this state yet'
                   : key === 'service'
-                    ? 'Connections, metering, billing and name changes, against the time limits set for them'
+                    ? 'How quickly and reliably a DISCOM handles the services consumers ask for'
                     : 'Interruptions, voltage and hours of supply'}
               </span>
             </button>
