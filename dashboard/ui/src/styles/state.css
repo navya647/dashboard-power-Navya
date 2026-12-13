@@ -532,6 +532,12 @@
 .hero-discom-list-fullonly span {
   grid-column: 1 / -1;
 }
+/* a DISCOM listed by code with no full name (the two datasets spell some codes differently)
+   takes the whole row, so the code/name pairs after it keep to their own columns rather than
+   shifting one cell and pushing the long names into the code column */
+.hero-discom-list-fullonly b {
+  grid-column: 1 / -1;
+}
 @media (max-width: 980px) {
   .state-hero--compact {
     flex-direction: column;
