@@ -62,8 +62,14 @@ denying. The chain, and the record behind each cell, is the finding.
   annualise" rule). `standard` on a `ServiceSeries` comes from its FY rows alone, and
   `standardIn(series, kind)` gives the quarterly or monthly one. 15 Rajasthan series are held
   to a per-quarter level (90% / 95% each quarter) with no yearly level at all: their annual
-  chart draws no standard line and no verdict, while the quarterly strip below carries both.
-  Never borrow a standard across periods to fill a gap.
+  chart draws no standard line and no verdict; their chart opens on the latest year's quarters
+  (drill-down inside the chart: click a year's point, or a year button; "Yearly view" goes back),
+  which carry both. Never borrow a standard across periods to fill a gap.
+- **Standard vs benchmark** (user review, 13 Dec 2026): the *standard* is the rule the regulation
+  writes; the *benchmark* is the numeric level (99%). The service page says "Benchmark: 99%", and
+  a series with a standard but no benchmark of its own is never labelled "No standard specified".
+  Where the same clause sets benchmarks only for other sub-types (Bihar "Meter Complaints — All
+  consumers": urban 99% / rural 98%), `siblingBenchmarks()` names them.
 
 ### This is a public-facing dashboard (user, 11 Dec 2026)
 
@@ -87,7 +93,14 @@ standardised standard, the definition and the regulation in force. Excluded as i
 `reported_data_source_file` (98%), `review_note` (97%), `if_comparison_not_possible_why`
 (90%), `regulation_applicability_note` (67%), `documentation_of_standardisation` (44%),
 `documentation_of_annualisation` (12%), and `reported_data_source_link` (1,807 of 1,828 are
-the project's own Drive folder). **Supply** shows every column except `Additional
+the project's own Drive folder).
+**Exception, 13 Dec 2026 (user review: "pull … the comparison not possible column" from the
+pipeline):** `if_comparison_not_possible_why` is shown in the record panel's "Why no comparison is
+possible" box, *whole or not at all*, only where the sentence passes both the audit regex below and
+a stricter screen for the compilers' trail (`publishable()` in `lib/service.ts`): 13 of its 49
+distinct texts. The "Note" box shows `data_type` only when it records a part-year figure
+("Reported (part year: Q1 and Q2)"). `review_note` stays internal: even its 8 texts that pass the
+screen are calculation notes. **Supply** shows every column except `Additional
 Observations`, which is the one field there that carries document locations (192 of 399 rows
 name a PDF page, worksheet row or file; 62 paste raw URLs mid-sentence) — every other supply
 column audits clean. `Annualised` / `Documentation of Annualisation` are blank on all 500

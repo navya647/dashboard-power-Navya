@@ -298,14 +298,6 @@ export interface ServiceRow {
   /** the sheet's own 'Yes'/'No'/'N/A' — never re-derived here */
   standard_met: string | null;
   if_comparison_not_possible_why: string | null;
-  /** OPTIONAL, publishable: why this record's figure cannot be judged against the standard,
-   * written for the public page. Not filled by any extractor yet — the sheet's own
-   * `if_comparison_not_possible_why` is internal (it carries working references) and is not
-   * used for this. Shown on the state page only when the record has no verdict. */
-  no_comparison_reason?: string | null;
-  /** OPTIONAL, publishable: a note about the figures themselves (e.g. partial-year coverage),
-   * never a calculation or method. Not filled by any extractor yet; nothing shows when empty. */
-  notes?: string | null;
   data_type: string | null;
   review_flag: string | null;
   review_note: string | null;

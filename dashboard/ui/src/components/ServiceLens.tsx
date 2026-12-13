@@ -7,15 +7,17 @@ import { cssVar, useThemeTick } from '@/lib/chartTheme';
 import { fyLabel } from '@/lib/format';
 import {
   annualLines,
-  clampLabel,
   displayName,
-  elideSharedPrefix,
+  figureNote,
+  noComparisonReason,
+  optionLabels,
   periodKindsIn,
   periodLines,
   periodStandardIsComparable,
   quarterlyOnlyStandard,
   seriesIn,
   serviceDiscoms,
+  siblingBenchmarks,
   sortSeries,
   standardIn,
   standardIsComparable,
@@ -55,25 +57,19 @@ export default function ServiceLens({ data, state }: { data: ServiceData; state:
   const [selectedId, setSelectedId] = useState<string | null>(null);
   // The chart drills from the years into one year's quarters (or months) and back. null is the
   // yearly view; a year is that year's finer periods, never added into or mixed with the FY line.
-  const [drillYear, setDrillYear] = useState<string | null>(null);
+  // undefined is "not chosen yet": the series' own default applies (see `autoDrill` below).
+  const [drillYear, setDrillYear] = useState<string | null | undefined>(undefined);
   const [drillKind, setDrillKind] = useState<'Q' | 'M'>('Q');
 
-  // Dropdown labels: the clause citation dropped, the run of words every option in the group
-  // shares elided, and the rest clamped — the names run to 245 characters and were being cut
-  // off mid-word, losing the part that tells two options apart (user, 11 Dec 2026). No wording
-  // is rewritten; the card heading below still shows the name in full.
-  const optionLabels = useMemo(() => {
-    const full = inGroup.map((s) => displayName(s.name) + (s.subType ? ` — ${s.subType}` : ''));
-    const elided = elideSharedPrefix(full);
-    return inGroup.map((s, i) => ({ key: s.key, label: clampLabel(elided[i]) }));
-  }, [inGroup]);
+  // Dropdown labels: readable on their own, the full text on hover (see `optionLabels`).
+  const options = useMemo(() => optionLabels(inGroup), [inGroup]);
 
   function pickGroup(next: string) {
     setGroup(next);
     const first = allSeries.find((s) => s.group === next);
     setSeriesKey(first?.key ?? '');
     setSelectedId(null);
-    setDrillYear(null);
+    setDrillYear(undefined);
   }
 
   if (!series) return <p className="detail-placeholder">No service standards are listed for this state.</p>;
@@ -82,35 +78,37 @@ export default function ServiceLens({ data, state }: { data: ServiceData; state:
   const years = data.years.filter((y) => series.years.includes(y));
   const lines = annualLines(series, years, discoms);
 
-  // the selected row drives the detail panel; default to the latest figure on the chart
-  const selected: ServiceRow | null =
-    (selectedId && series.rows.find((r) => r.id === selectedId)) ||
-    [...lines].reverse().flatMap((l) => l.points.filter(Boolean)).slice(-1)[0]?.row ||
-    series.rows[0] ||
-    null;
 
   // What the regulation sets, and whether it can honestly be drawn on this chart.
   //
-  // Three cases the page used to collapse into the single, often wrong, "No standard
-  // specified" (user, 11 Dec 2026):
-  //  1. a numeric standard in the figures' own unit  -> drawn as the dotted line
-  //  2. a numeric standard on a different basis       -> named in a note, never drawn
-  //  3. no number, but a standard set in words        -> said so, rather than "none"
-  //  4. a number set per quarter and none for the year-> pointed at the quarterly strip
+  // Two words, kept apart (user review, 13 Dec 2026): the STANDARD is the rule the regulation
+  // writes ("inspect within 7 days in urban areas…"); the BENCHMARK is the numeric level a
+  // share of cases is held to (99%). A series can have the first without the second. Cases:
+  //  1. a benchmark in the figures' own unit         -> drawn as the dotted line
+  //  2. a benchmark on a different basis              -> named in a note, never drawn
+  //  3. a benchmark set per quarter, none for the year-> the chart opens on the quarters
+  //  4. a standard whose benchmarks are set only for other sub-types -> those are named
+  //  5. a standard in words with no benchmark at all  -> said so, rather than "none"
   const comparable = standardIsComparable(series);
   const drawStandard = series.standard != null && comparable;
   const quarterOnly = quarterlyOnlyStandard(series);
   const worded = wordedStandard(series);
+  const siblings = siblingBenchmarks(series, allSeries);
   const pct = series.standardUnit?.trim().startsWith('%') ? '%' : '';
+  // With nothing reported, the axis takes the benchmark's own unit so the chart still reads
+  // against it (user review, 13 Dec 2026: show the benchmark even with no reported data).
+  const shownUnit = series.unit ?? (series.yearsWithFigures.length ? null : series.standardUnit);
 
   const standardLabel =
     series.standard != null
-      ? `Standard: ${series.standard}${pct}`
+      ? `Benchmark: ${series.standard}${pct}`
       : quarterOnly != null
-        ? `Standard set per quarter, not for the year`
-        : worded
-          ? `Standard set in words, with no numeric benchmark`
-          : 'No standard specified';
+        ? `Benchmark set per quarter, not for the year`
+        : siblings.length
+          ? `Standard set, with benchmarks for other sub-types only`
+          : worded
+            ? `Standard set, with no numeric benchmark`
+            : 'No standard specified';
 
   // The unit phrase already opens with "%" ("% of meters in service that are defective"), so
   // the number is joined straight onto it rather than carrying its own "%" as well.
@@ -124,46 +122,69 @@ export default function ServiceLens({ data, state }: { data: ServiceData; state:
   const standardNote =
     series.standard != null && !comparable
       ? series.standardUnit && series.unit
-        ? `The standard is ${standardPhrase} — a different measure from the figures above (${series.unit}), so it is not drawn on the chart.`
+        ? `The benchmark is ${standardPhrase}, a different measure from the figures above (${series.unit}), so it is not drawn on the chart.`
         : series.standardUnit
-          ? `The standard is ${standardPhrase}. The figures above are not recorded in that unit, so it is not drawn on the chart.`
-          : `The standard is ${standardPhrase}, on a basis that is not stated, so it is not drawn on the chart.`
+          ? `The benchmark is ${standardPhrase}. The figures above are not recorded in that unit, so it is not drawn on the chart.`
+          : `The benchmark is ${standardPhrase}, on a basis that is not stated, so it is not drawn on the chart.`
       : quarterOnly != null
-        ? `The regulation sets ${quarterOnly}% for each quarter and no level for the full year, so the annual chart carries no standard line and no verdict. Select a year to see its quarterly figures, which are judged against it.`
-        : series.standard == null && worded
-          ? `The regulation sets a standard for this indicator in words, but no numeric benchmark for this sub-type, so no verdict is shown.`
-          : null;
+        ? `The regulation sets a benchmark of ${quarterOnly}% for each quarter and none for the full year, so the yearly chart carries no benchmark line and no verdict. Select a year to see its quarters, which are judged against it.`
+        : siblings.length
+          ? `The regulation sets a standard for this indicator, but its benchmarks are set only for other sub-types: ${siblings
+              .map((b) => `${b.subType} (${b.standard}${b.unit?.trim().startsWith('%') ? '%' : ''})`)
+              .join('; ')}. There is no benchmark for this sub-type, so no verdict is shown.`
+          : series.standard == null && worded
+            ? `The regulation sets a standard for this indicator, but no numeric benchmark for this sub-type, so no verdict is shown.`
+            : null;
+
+  // A series held to a benchmark per quarter only (Rajasthan, 15 series) is judged quarter by
+  // quarter, so its chart opens on the latest year's quarters rather than on a yearly line that
+  // can carry no verdict (user review, 13 Dec 2026). The yearly view is one click away.
+  const autoDrill =
+    quarterOnly != null
+      ? ([...series.years].reverse().find((y) => series.rows.some((r) => r.financial_year === y && r.period_kind === 'Q' && r.value != null)) ?? null)
+      : null;
+  const shownYear = drillYear === undefined ? autoDrill : drillYear;
 
   // ── the drilled-in view: one year, by quarter or by month ──
-  const drillKinds = drillYear ? periodKindsIn(series, drillYear) : [];
+  const drillKinds = shownYear ? periodKindsIn(series, shownYear) : [];
   const kind: 'Q' | 'M' | null = drillKinds.includes(drillKind) ? drillKind : (drillKinds[0] ?? null);
-  const finer = drillYear && kind ? periodLines(series, drillYear, kind, discoms) : null;
+  const finer = shownYear && kind ? periodLines(series, shownYear, kind, discoms) : null;
   const periodStandard = kind ? standardIn(series, kind) : null;
-  const drawPeriodStandard = !!drillYear && !!kind && periodStandardIsComparable(series, drillYear, kind);
+
+  // the selected row drives the detail panel; default to the latest figure on the chart as it
+  // is shown, so a chart that opens on its quarters opens that quarter's record beside it
+  const shownLines = shownYear ? (finer?.lines ?? []) : lines;
+  const selected: ServiceRow | null =
+    (selectedId && series.rows.find((r) => r.id === selectedId)) ||
+    [...shownLines].reverse().flatMap((l) => l.points.filter(Boolean)).slice(-1)[0]?.row ||
+    [...lines].reverse().flatMap((l) => l.points.filter(Boolean)).slice(-1)[0]?.row ||
+    series.rows[0] ||
+    null;
+  const drawPeriodStandard = !!shownYear && !!kind && periodStandardIsComparable(series, shownYear, kind);
   const kindWord = kind === 'M' ? 'month' : 'quarter';
   const hasFinerAnywhere = series.rows.some((r) => r.period_kind !== 'FY');
 
-  const axisLabel = !drillYear
+  const axisLabel = !shownYear
     ? standardLabel
     : !kind
       ? null
       : periodStandard != null
-        ? `Standard: ${periodStandard}${series.unit?.trim().startsWith('%') ? '%' : ''} each ${kindWord}`
-        : `No standard set per ${kindWord}`;
+        ? `Benchmark: ${periodStandard}${shownUnit?.trim().startsWith('%') ? '%' : ''} each ${kindWord}`
+        : `No benchmark set per ${kindWord}`;
 
-  const drillNote = !drillYear || !kind
+  const drillNote = !shownYear || !kind
     ? null
     : periodStandard == null
-      ? `No standard is set for a single ${kindWord}, so the ${kindWord}s carry no verdict.`
+      ? `No benchmark is set for a single ${kindWord}, so the ${kindWord}s carry no verdict.`
       : !drawPeriodStandard
-        ? `The standard set for each ${kindWord} (${periodStandard}) is not in the same unit as these figures, so it is not drawn on the chart.`
+        ? `The benchmark set for each ${kindWord} (${periodStandard}) is not in the same unit as these figures, so it is not drawn on the chart.`
         : null;
 
   // a click on a year's point opens that year's record and drills into its quarters; a click
   // on a quarter's point opens that quarter's record
   function pickPoint(id: string) {
     setSelectedId(id);
-    if (drillYear) return;
+    if (shownYear) return;
     const row = series.rows.find((r) => r.id === id);
     if (row && row.period_kind === 'FY') setDrillYear(row.financial_year);
   }
@@ -195,11 +216,11 @@ export default function ServiceLens({ data, state }: { data: ServiceData; state:
           onChange={(e) => {
             setSeriesKey(e.target.value);
             setSelectedId(null);
-            setDrillYear(null);
+            setDrillYear(undefined);
           }}
         >
-          {optionLabels.map(({ key, label }) => (
-            <option key={key} value={key}>
+          {options.map(({ key, label, full }) => (
+            <option key={key} value={key} title={full}>
               {label}
             </option>
           ))}
@@ -212,14 +233,14 @@ export default function ServiceLens({ data, state }: { data: ServiceData; state:
             <h3>{displayName(series.name)}</h3>
             {series.subType && <p className="asp-subtype">{series.subType}</p>}
             <p className="asp-axis">
-              {series.unit ?? 'Unit not specified'}
+              {shownUnit ?? 'Unit not specified'}
               {axisLabel && ` · ${axisLabel}`}
             </p>
           </header>
 
           <DrillBar
             years={years}
-            drillYear={drillYear}
+            drillYear={shownYear}
             kinds={drillKinds}
             kind={kind}
             showYearly={hasFinerAnywhere}
@@ -227,7 +248,7 @@ export default function ServiceLens({ data, state }: { data: ServiceData; state:
             onKind={setDrillKind}
           />
 
-          {!drillYear ? (
+          {!shownYear ? (
             // The chart is drawn even with nothing reported, so the standard the licensee is
             // held to is still visible against an empty year axis (user, 11 Dec 2026).
             <TrendChart
@@ -236,33 +257,33 @@ export default function ServiceLens({ data, state }: { data: ServiceData; state:
               lines={lines}
               standard={drawStandard ? series.standard : null}
               hasVerdicts={series.standard != null}
-              unit={series.unit}
+              unit={shownUnit}
               selectedId={selected?.id ?? null}
               onSelect={pickPoint}
             />
           ) : finer && finer.lines.length > 0 ? (
             <TrendChart
-              key={`${series.key}-${drillYear}-${kind}-${tick}`}
+              key={`${series.key}-${shownYear}-${kind}-${tick}`}
               labels={finer.periods}
               lines={finer.lines}
               standard={drawPeriodStandard ? periodStandard : null}
               hasVerdicts={periodStandard != null}
-              unit={series.unit}
+              unit={shownUnit}
               selectedId={selected?.id ?? null}
               onSelect={pickPoint}
             />
           ) : (
-            <p className="asp-chart asp-chart--empty">No quarterly data available for {fyLabel(drillYear)}.</p>
+            <p className="asp-chart asp-chart--empty">No quarterly data available for {fyLabel(shownYear)}.</p>
           )}
 
-          {!drillYear ? standardNote && <p className="asp-standard-note">{standardNote}</p> : drillNote && finer?.lines.length ? <p className="asp-standard-note">{drillNote}</p> : null}
+          {!shownYear ? standardNote && <p className="asp-standard-note">{standardNote}</p> : drillNote && finer?.lines.length ? <p className="asp-standard-note">{drillNote}</p> : null}
 
           <Legend
             discoms={discomsAll.filter((d) => series.discoms.includes(d.code))}
             off={offDiscoms}
             onToggle={(code) => setOffDiscoms((p) => (p.includes(code) ? p.filter((c) => c !== code) : [...p, code]))}
-            hasVerdicts={drillYear ? periodStandard != null : series.standard != null}
-            lineDrawn={drillYear ? drawPeriodStandard : drawStandard}
+            hasVerdicts={shownYear ? periodStandard != null : series.standard != null}
+            lineDrawn={shownYear ? drawPeriodStandard : drawStandard}
           />
         </section>
 
@@ -407,7 +428,7 @@ function TrendChart({
             ...(standard != null
               ? [
                   {
-                    label: 'Standard',
+                    label: 'Benchmark',
                     data: labels.map(() => standard),
                     borderColor: benchColor,
                     backgroundColor: benchColor,
@@ -443,13 +464,13 @@ function TrendChart({
                 title: (items) => `${items[0]?.dataset.label} · ${items[0]?.label}`,
                 label: (c) => {
                   const p = lines[c.datasetIndex]?.points[c.dataIndex];
-                  if (!p) return `Standard: ${standard}${isPct ? '%' : ''}`;
+                  if (!p) return `Benchmark: ${standard}${isPct ? '%' : ''}`;
                   return `${p.value}${isPct ? '%' : ''}`;
                 },
                 afterLabel: (c) => {
                   const p = lines[c.datasetIndex]?.points[c.dataIndex];
                   if (!p) return '';
-                  return hasStandard ? `Standard met: ${p.met ?? 'N/A'}` : 'No standard specified';
+                  return hasStandard ? `Standard met: ${p.met ?? 'N/A'}` : 'No benchmark for this figure';
                 },
               },
             },
@@ -500,7 +521,7 @@ function Legend({
         {hasVerdicts ? (
           <>
             <i className="asp-dot asp-dot--met" /> Standard met · <i className="asp-dot asp-dot--miss" /> not met
-            {lineDrawn ? ' · dotted line: the standard' : ''}
+            {lineDrawn ? ' · dotted line: the benchmark' : ''}
           </>
         ) : (
           // why there is no verdict is stated once, in the note above the legend, rather
@@ -584,8 +605,10 @@ function ServiceRecord({ row, color }: { row: ServiceRow | null; color: string |
   const hasStandard = row.standard_value != null;
   const verdict = met === 'Yes' ? 'Standard met' : met === 'No' ? 'Standard not met' : 'No verdict';
   const verdictClass = met === 'Yes' ? 'is-met' : met === 'No' ? 'is-miss' : 'is-na';
-  const reason = row.no_comparison_reason?.trim();
-  const notes = row.notes?.trim();
+  const reason = noComparisonReason(row);
+  const notes = figureNote(row);
+  // a standard in words with no numeric benchmark is not "no standard"
+  const worded = !!row.standard_in_regulation?.trim() && row.standard_in_regulation.trim().toUpperCase() !== 'N/A';
 
   // the same strings the record has always shown under "Share within the time limit" and
   // "Required level", unchanged: no shorter form can be made from the sheet's own words
@@ -603,7 +626,7 @@ function ServiceRecord({ row, color }: { row: ServiceRow | null; color: string |
         </h3>
         <div className="asp-verdict-line">
           <span className="asp-verdict-label">Standard met?</span>
-          <p className={`asp-verdict ${verdictClass}`}>{hasStandard ? verdict : 'No standard specified'}</p>
+          <p className={`asp-verdict ${verdictClass}`}>{hasStandard ? verdict : worded ? 'No benchmark set' : 'No standard specified'}</p>
         </div>
       </header>
 

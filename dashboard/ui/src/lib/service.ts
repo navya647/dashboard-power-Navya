@@ -231,25 +231,113 @@ export function displayName(name: string): string {
   return name.replace(CLAUSE_PREFIX, '').trim() || name.trim();
 }
 
-/** Names run to 245 characters and were being cut off mid-word in the dropdown. What
- * distinguishes one option from its siblings sits in the MIDDLE ("…where the release of
- * supply **is feasible from existing network** / **requires network expansion**"), so a
- * plain truncation removes exactly the part that matters. These elide the run of words the
- * options all share instead, then clamp what is left. */
-export function elideSharedPrefix(labels: string[]): string[] {
-  if (labels.length < 2) return labels;
-  const shortest = Math.min(...labels.map((l) => l.length));
-  let p = 0;
-  while (p < shortest && labels.every((l) => l[p] === labels[0][p])) p++;
-  while (p > 0 && !/\s/.test(labels[0][p - 1])) p--; // back off to a word boundary
-  if (p < 24) return labels; // too little in common for eliding to help
-  return labels.map((l) => '\u2026 ' + l.slice(p).trimStart());
+const NAME_MAX = 64;
+
+/** Cut at a word boundary to at most `n` characters, with an ellipsis when anything is cut. */
+function wordsUpTo(s: string, n: number): string {
+  if (s.length <= n) return s;
+  const cut = s.slice(0, n);
+  const space = cut.lastIndexOf(' ');
+  return (space > n * 0.6 ? cut.slice(0, space) : cut).replace(/[\s,;:/(\u2013\u2014-]+$/, '') + '\u2026';
 }
 
-const MAX_LABEL = 96;
+/** Dropdown labels for one group's series: "<name> — <sub-type>", each readable on its own.
+ *
+ * Eliding everything the options share (the earlier approach) left labels such as "… Rural
+ * areas", which say nothing once the list is closed (user review, 13 Dec 2026). Now every label
+ * keeps an anchor from the start of the indicator name, and a long name keeps that anchor plus
+ * the words that set it apart from its siblings ("New Service connection … requires network
+ * expansion"). The sub-type is always kept whole, since it is what separates options that share
+ * a name. Nothing is reworded: only cut, at word boundaries, and the full text stays on hover. */
+export function optionLabels(series: { key: string; name: string; subType: string | null }[]): { key: string; label: string; full: string }[] {
+  const names = [...new Set(series.map((s) => displayName(s.name)))];
+  const short = new Map<string, string>();
+  for (const n of names) {
+    if (n.length <= NAME_MAX) {
+      short.set(n, n);
+      continue;
+    }
+    // the longest run this name shares with any other name in the group, at a word boundary
+    let p = 0;
+    for (const o of names) {
+      if (o === n) continue;
+      let k = 0;
+      while (k < n.length && k < o.length && n[k] === o[k]) k++;
+      p = Math.max(p, k);
+    }
+    while (p > 0 && !/\s/.test(n[p - 1])) p--;
+    if (p >= 24) {
+      const head = wordsUpTo(n.slice(0, p).trim(), 28).replace(/\u2026$/, '');
+      short.set(n, `${head} \u2026 ${wordsUpTo(n.slice(p).trim(), Math.max(24, NAME_MAX - head.length - 3))}`);
+    } else {
+      short.set(n, wordsUpTo(n, NAME_MAX));
+    }
+  }
+  return series.map((s) => {
+    const name = displayName(s.name);
+    return {
+      key: s.key,
+      label: (short.get(name) ?? name) + (s.subType ? ` \u2014 ${s.subType}` : ''),
+      full: name + (s.subType ? ` \u2014 ${s.subType}` : ''),
+    };
+  });
+}
 
-export function clampLabel(label: string): string {
-  return label.length <= MAX_LABEL ? label : label.slice(0, MAX_LABEL - 1).trimEnd() + '\u2026';
+/** The benchmarks the same regulation sets for OTHER sub-types of an indicator, for a series
+ * that has none of its own. Bihar's "Meter Complaints — All consumers" is the case in point:
+ * Regulation 25(1)(g) is a standard for every consumer, but its benchmark is set separately for
+ * urban (99%) and rural (98%) areas, so the combined figure has nothing to be read against. That
+ * is "a standard with benchmarks for sub-types only", not "no standard specified" (user review,
+ * 13 Dec 2026). Siblings are the state's series in the same group whose regulation text is the
+ * same clause; each is named by its own sub-type, as written.
+ *
+ * "The same clause" is the same opening 200 characters of quoted regulation, not identical text:
+ * the combined row quotes the whole clause while each sub-type row quotes only its own part of
+ * it, so the texts are never equal. Across all 13 states this pairs exactly the one series it was
+ * written for (13 Dec 2026); re-check after a data refresh. */
+const SAME_CLAUSE = 200;
+export function siblingBenchmarks(series: ServiceSeries, all: ServiceSeries[]): { subType: string; standard: number; unit: string | null }[] {
+  if (series.standard != null) return [];
+  const text = wordedStandard(series);
+  if (!text) return [];
+  const opening = text.slice(0, SAME_CLAUSE);
+  return all
+    .filter((s) => {
+      if (s.key === series.key || s.group !== series.group || s.standard == null || !s.subType) return false;
+      const other = wordedStandard(s);
+      return !!other && other.length >= SAME_CLAUSE && other.slice(0, SAME_CLAUSE) === opening;
+    })
+    .map((s) => ({ subType: s.subType as string, standard: s.standard as number, unit: s.standardUnit }));
+}
+
+/** Working references a public sentence must not carry. The first pattern is the site-wide audit
+ * in CLAUDE.md; the second catches the compilers' own trail that the audit was not written for
+ * (dates something was checked, the previous version, the documents folder, a source tab, a
+ * cross-reference to another row). */
+const AUDIT = /Review list|project team|Drive:|PDF p\.|\.pdf|\.xlsx?|workbook|the sheet|drive\.google\.com|row \d+|worksheet|compilers/i;
+const WORKING = /checked (on )?\d|previous version|source documents|documents folder|\bfolder\b|checksum|Calculations tab|portal report \d|report \d+ \(|\bsee the '|row '|transcrib|entered as|instruction|https?:\/\/|www\.|\.(in|com|org|gov)\b|\.php|\btab\b|columns? "|item \d+/i;
+
+/** A source sentence fit for the public page: shown whole, or not at all. Never trimmed. */
+function publishable(text: string | null | undefined): string | null {
+  const t = text?.trim();
+  if (!t || t.toUpperCase() === 'N/A') return null;
+  return AUDIT.test(t) || WORKING.test(t) ? null : t;
+}
+
+/** Why this record cannot be read against its benchmark: the sheet's own
+ * `if_comparison_not_possible_why`, where that sentence carries no working references (13 of
+ * its 49 distinct texts at 13 Dec 2026; the rest name files, review items or folders and stay
+ * internal). */
+export function noComparisonReason(row: ServiceRow): string | null {
+  return publishable(row.if_comparison_not_possible_why);
+}
+
+/** A note about the figure itself, from the sheet's own `data_type`: only where it records that
+ * the figure covers part of the year ("Reported (part year: Q1 and Q2)"). Method and calculation
+ * notes (`review_note`, `documentation_of_annualisation`) are not figure notes and stay off. */
+export function figureNote(row: ServiceRow): string | null {
+  const t = row.data_type?.trim();
+  return t && /^Reported \(part year/i.test(t) ? t : null;
 }
 
 /** Two unit phrases describe the same measure. The sheet writes the standard's unit and the
